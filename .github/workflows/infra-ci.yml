@@ -956,7 +956,7 @@ jobs:
             sha256sum -c SHA256SUMS
             tar -xjf postgresql-17.12.tar.bz2
             cd postgresql-17.12
-            ./configure --prefix="$pg_root" --without-icu --without-readline --without-zlib > configure.log ||
+            ./configure --prefix="$pg_root" --with-openssl --without-icu --without-readline --without-zlib > configure.log ||
               { tail -n 40 configure.log >&2; exit 1; }
             make --silent -j2 -C src install
           )
