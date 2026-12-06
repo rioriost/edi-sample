@@ -665,6 +665,7 @@ fn receive_amount_trace(
 }
 
 #[test]
+#[ignore = "requires the disposable PostgreSQL 17 lab"]
 fn p4_as2_edifact_and_p5_graph_ai_pipeline_integrates_with_postgres_ledger() {
     use edi_local::domain::Order;
     use edi_local::p4_protocol::{

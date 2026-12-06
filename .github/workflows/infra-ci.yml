@@ -646,9 +646,8 @@ jobs:
                 and .properties.template.parameters.bootDiagnosticStorageAccountName.defaultValue == ""
                 and (.properties.parameters | .bootDiagnostics.value == "[variables(\u0027held\u0027)]"
                   and .bootDiagnosticStorageAccountName == null
-                  and .managedIdentities.value.systemAssigned == false
-                  and (.managedIdentities.value.userAssignedResourceIds |
-                    startswith("[map(if(variables(\u0027held\u0027), createArray(), variables(\u0027activeProfiles\u0027)[copyIndex()].roles),"))
+                  and (.managedIdentities |
+                    startswith("[if(or(variables(\u0027held\u0027), empty(variables(\u0027activeProfiles\u0027)[copyIndex()].roles)), createObject(\u0027value\u0027, null()), createObject(\u0027value\u0027, createObject(\u0027systemAssigned\u0027, false(), \u0027userAssignedResourceIds\u0027, map(variables(\u0027activeProfiles\u0027)[copyIndex()].roles,"))
                   and (.nicConfigurations.value | length == 1 and (.[0] |
                     contains("\u0027Microsoft.Network/networkSecurityGroups\u0027, format(\u0027nsg-{0}-held-{1}\u0027")
                     and contains("\u0027subnetResourceId\u0027, format(\u0027{0}/subnets/snet-runner\u0027, variables(\u0027vnetId\u0027))")
