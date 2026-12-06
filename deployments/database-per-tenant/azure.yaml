@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://aka.ms/azure-dev/schemas/azure.yaml.json
+name: edi-horizondb-database-per-tenant
+infra:
+  provider: bicep
+  path: infra

@@ -1,0 +1,19 @@
+[Unit]
+Description=P3 private Blob notice poll (%i)
+
+[Service]
+Type=oneshot
+User=edi-notice-%i
+EnvironmentFile=/etc/edi-audit-notices/%i.env
+ExecStart=/opt/edi-audit-notices/venv/bin/python -EsB /opt/edi-audit-notices/labs/p3/audit/blob_notice_runtime.py %i /var/lib/edi-notice-%i/profile.json ${EDI_NOTICE_PROFILE_SHA256}
+TimeoutStartSec=30s
+TimeoutStopSec=5s
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/edi-notice-%i
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET

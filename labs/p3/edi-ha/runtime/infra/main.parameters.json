@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environmentName": { "value": "${AZURE_ENV_NAME}" },
+    "location": { "value": "${AZURE_LOCATION}" },
+    "runId": { "value": "${AZURE_P3_RUNTIME_RUN_ID}" },
+    "expiresAt": { "value": "${AZURE_P3_RUNTIME_EXPIRES_AT}" },
+    "sshPublicKey": { "value": "${AZURE_P3_RUNTIME_SSH_PUBLIC_KEY}" },
+    "adminUsername": { "value": "labrunner" },
+    "probeMode": { "value": "${AZURE_P3_RUNTIME_PROBE_MODE}" }
+  }
+}

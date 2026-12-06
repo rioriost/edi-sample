@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": { "value": "${AZURE_LOCATION}" },
+    "sourceClusterName": { "value": "${AZURE_P3_PITR_SOURCE_CLUSTER_NAME}" },
+    "pointInTimeUtc": { "value": "${AZURE_P3_PITR_POINT_UTC}" },
+    "bootstrapPrincipalId": { "value": "${AZURE_P3_HA_PITR_BOOTSTRAP_PRINCIPAL_ID}" },
+    "expiresAt": { "value": "${AZURE_LAB_EXPIRES_AT}" }
+  }
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=P3 independent closed audit prefix readback
+
+[Service]
+Type=oneshot
+User=edi-p3-blob-reconciler
+Group=edi-p3-blob-reconciler
+ExecStart=/usr/bin/env -i /opt/edi-p3-audit-readback/venv/bin/python -EsB /opt/edi-p3-audit-readback/scheduled_readback.py --approval /etc/edi-p3-audit-readback/input/approval.json --approval-pin /etc/edi-p3-audit-readback/trust/approval.sha256 --checkpoint /etc/edi-p3-audit-readback/input/checkpoint.json
+TimeoutStartSec=120s
+TimeoutStartFailureMode=kill
+KillMode=control-group
+Restart=no
+StandardInput=null
+StandardOutput=journal
+StandardError=null
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+InaccessiblePaths=-/tmp -/var/tmp
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

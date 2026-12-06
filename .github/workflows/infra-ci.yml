@@ -1,0 +1,997 @@
+name: Infrastructure CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  bicep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Bicep
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 --output bicep
+          echo '0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5  bicep' | sha256sum --check
+          chmod +x bicep
+
+      - name: Lint, compile and check the lab ARM profile
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/bicep" lint --no-restore infra/main.bicep
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout infra/main.bicep > "$RUNNER_TEMP/lab.arm.json"
+          jq -e '
+            . as $root
+            | [.. | objects | select(has("apiVersion") and has("type") and has("name"))] as $resources
+            | def resource($type): $resources[] | select(.type == $type);
+            ($root.resources[] | select(.type == "Microsoft.Resources/resourceGroups")) as $group
+            | ($root."$schema" | endswith("/subscriptionDeploymentTemplate.json#"))
+              and ($root.resources | map(.type) | sort == [
+                "Microsoft.Resources/deployments", "Microsoft.Resources/deployments", "Microsoft.Resources/resourceGroups"
+              ])
+              and ($group.name == "[format(\u0027rg-{0}\u0027, parameters(\u0027environmentName\u0027))]")
+              and all(resource("Microsoft.Resources/deployments");
+                .resourceGroup == $group.name and (.subscriptionId == null)
+                and .properties.mode == "Incremental" and (.properties.template | type == "object")
+                and (.properties.templateLink == null))
+              and ($resources | map(.type) | sort == [
+                "Microsoft.HorizonDb/clusters", "Microsoft.HorizonDb/clusters/authentications",
+                "Microsoft.HorizonDb/clusters/authentications", "Microsoft.HorizonDb/clusters/microsoftEntraAdministrators",
+                "Microsoft.HorizonDb/clusters/pools", "Microsoft.Network/privateDnsZones",
+                "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "Microsoft.Network/privateEndpoints",
+                "Microsoft.Network/privateEndpoints/privateDnsZoneGroups", "Microsoft.Network/virtualNetworks",
+                "Microsoft.Resources/deployments", "Microsoft.Resources/deployments", "Microsoft.Resources/resourceGroups"
+              ])
+              and (resource("Microsoft.HorizonDb/clusters").properties |
+                .network.publicAccess == "Disabled" and .postgreSqlVersion == "17"
+                and .aiModelManagement == "Disabled" and .backup.geoRedundancy == "Disabled")
+              and (resource("Microsoft.HorizonDb/clusters/pools") |
+                (has("tags") | not) and (.properties |
+                  .nodeCount == 1 and .highAvailability.mode == "Disabled"
+                  and .computeModel == {"type":"Provisioned","computeProcessor":"Intel","computeGeneration":1,"vCores":2}))
+              and ([resource("Microsoft.HorizonDb/clusters/authentications") |
+                [(.name | select(endswith(", \u0027microsoftEntra\u0027)]") or endswith(", \u0027passwordMethod\u0027)]"))), .properties.state]]
+                | length == 2 and any(.[]; .[0] | endswith(", \u0027microsoftEntra\u0027)]"))
+                and all(.[]; if .[0] | endswith(", \u0027microsoftEntra\u0027)]") then .[1] == "Enabled" else .[1] == "Disabled" end))
+              and (resource("Microsoft.Network/privateDnsZones").name == "privatelink.horizondb.azure.com")
+              and (resource("Microsoft.Network/privateDnsZones/virtualNetworkLinks").properties.registrationEnabled == false)
+              and (resource("Microsoft.Network/virtualNetworks").properties.subnets |
+                length == 1 and .[0].properties.defaultOutboundAccess == false)
+          ' "$RUNNER_TEMP/lab.arm.json" > /dev/null
+
+      - name: Evaluate two isolated Database-per-Tenant stamps offline
+        shell: bash
+        run: |
+          bicep="$RUNNER_TEMP/bicep"
+          "$bicep" lint --no-restore deployments/database-per-tenant/infra/main.bicep
+          "$bicep" build --no-restore --stdout deployments/database-per-tenant/infra/main.bicep | jq -e '
+            (.resources[] | select(.type == "Microsoft.Resources/deployments" and (.name | contains("network-{0}")))) as $network
+            | ($network.properties.parameters | [.clusterId.value, .storageId.value, .busId.value]
+                | all(type == "string" and (contains("reference(") | not)))
+              and ($network.dependsOn | any(contains("database-{0}")))
+              and ($network.dependsOn | any(contains("data-{0}")))
+          ' > /dev/null
+          mkdir -p target
+          scratch=$(mktemp -d "$PWD/target/stamp-snapshot.XXXXXXXX")
+          trap 'rm -f -- "$scratch/fixture-a.bicepparam" "$scratch/fixture-b.bicepparam" "$scratch/fixture-a.snapshot.json" "$scratch/fixture-b.snapshot.json"; rmdir "$scratch"' EXIT
+          for fixture in fixture-a fixture-b; do
+            slot=7
+            if [[ $fixture == fixture-b ]]; then slot=8; fi
+            cat > "$scratch/$fixture.bicepparam" <<PARAMS
+          using '../../deployments/database-per-tenant/infra/main.bicep'
+          param environmentName = '$fixture'
+          param location = 'japaneast'
+          param stampSlot = $slot
+          param blobSku = 'Standard_ZRS'
+          param entraAdminObjectId = '11111111-1111-1111-1111-111111111111'
+          param entraAdminPrincipalName = 'fixture'
+          param entraAdminPrincipalType = 'ServicePrincipal'
+          PARAMS
+            "$bicep" snapshot "$scratch/$fixture.bicepparam" \
+              --subscription-id 22222222-2222-2222-2222-222222222222 --location japaneast
+          done
+          jq -se '
+            def resources($type): [.predictedResources[] | select(.type == $type)];
+            def stamp($name; $net):
+              (resources("Microsoft.Storage/storageAccounts")) as $storage
+              | (resources("Microsoft.Authorization/roleAssignments")) as $roles
+              | (.outputs.AZURE_HORIZONDB_CLUSTER_NAME | capture("^azhddbt(?<suffix>[a-z0-9]{13})$").suffix) as $suffix
+              | .diagnostics == []
+                and (.outputs.AZURE_RESOURCE_GROUP == ("rg-edi-horizondb-database-per-tenant-" + $name))
+                and .outputs.AZURE_EDI_TENANCY_MODE == "database_per_tenant"
+                and (resources("Microsoft.Network/virtualNetworks") | map(.properties.addressSpace.addressPrefixes) == [[$net]])
+                and (resources("Microsoft.Network/privateEndpoints") | length == 3)
+                and (resources("Microsoft.HorizonDb/clusters") | map(.properties.network.publicAccess) == ["Disabled"])
+                and (resources("Microsoft.ServiceBus/namespaces") | map(.properties | [.publicNetworkAccess, .disableLocalAuth]) == [["Disabled", true]])
+                and ($storage | map([.sku.name, .properties.accessTier, .properties.publicNetworkAccess,
+                  .properties.allowSharedKeyAccess, .properties.allowBlobPublicAccess]) == [["Standard_ZRS", "Hot", "Disabled", false, false]])
+                and (resources("Microsoft.Storage/storageAccounts/blobServices/containers") |
+                  map([(.name | split("/") | last), .properties.publicAccess]) | sort ==
+                    [["archive-a","None"], ["archive-b","None"], ["raw-a","None"], ["raw-b","None"]])
+                and (resources("Microsoft.Storage/storageAccounts/managementPolicies") |
+                  [.[] | .properties.policy.rules[] | select(.enabled) | .definition] == [{
+                    filters:{blobTypes:["blockBlob"],prefixMatch:["raw-a/","archive-a/verified/","raw-b/","archive-b/verified/"]},
+                    actions:{baseBlob:{tierToCool:{daysAfterModificationGreaterThan:30},tierToCold:{daysAfterModificationGreaterThan:120}}}
+                  }])
+                and (resources("Microsoft.ManagedIdentity/userAssignedIdentities") | length == 10)
+                and ([resources("Microsoft.ManagedIdentity/userAssignedIdentities")[] |
+                  .name | select(endswith("-db"))] | sort == ["id-\($suffix)-a-db", "id-\($suffix)-b-db"])
+                and ($roles | length == 8)
+                and ([$roles[] |
+                  (.id | capture("/(?<entity>raw|outbox)-(?<tenant>[ab])/providers/")) as $scope
+                  | (.properties.principalId | capture("userAssignedIdentities/id-[a-z0-9]+-(?<tenant>[ab])-(?<purpose>[a-z-]+)")) as $identity
+                  | select($scope.tenant == $identity.tenant)
+                  | [$scope.tenant, $scope.entity, $identity.purpose]] | sort ==
+                    [("a","b") as $t | [$t,"outbox","bus-receiver"], [$t,"outbox","bus-sender"],
+                      [$t,"raw","blob-reader"], [$t,"raw","blob-writer"]]);
+            (.[0] | stamp("fixture-a"; "10.241.7.0/24"))
+            and (.[1] | stamp("fixture-b"; "10.241.8.0/24"))
+            and ([.[].predictedResources[].id] | length == (unique | length))
+          ' "$scratch/fixture-a.snapshot.json" "$scratch/fixture-b.snapshot.json" > /dev/null
+
+      - name: Lint, compile and check the isolated P2 SQL lab
+        shell: bash
+        run: |
+          p2=labs/p2-sql/infra/main.bicep
+          "$RUNNER_TEMP/bicep" restore "$p2"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$p2"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$p2" > "$RUNNER_TEMP/p2-sql.arm.json"
+          jq -e '
+            ([.resources[] | select(.type == "Microsoft.Resources/resourceGroups")]) as $groups
+            | ([.resources[] | .properties.parameters | objects | select(has("vmSize"))]) as $runners
+            | (."$schema" | endswith("/subscriptionDeploymentTemplate.json#"))
+              and .parameters.environmentName.allowedValues == ["edi-horizondb-p2-sql"]
+              and .parameters.location.allowedValues == ["japaneast"]
+              and .parameters.deploymentStage.allowedValues == ["identities", "sql"]
+              and ($groups | length == 1)
+              and $groups[0].name == "[format(\u0027rg-{0}\u0027, parameters(\u0027environmentName\u0027))]"
+              and all(.resources[];
+                .type == "Microsoft.Resources/resourceGroups"
+                or (.type == "Microsoft.Resources/deployments" and .subscriptionId == null
+                  and .resourceGroup == $groups[0].name and .properties.mode == "Incremental"
+                  and (.properties.template | type == "object")))
+              and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters") | .properties]
+                | length == 1 and .[0].network.publicAccess == "Disabled")
+              and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters/authentications")]
+                | length == 2
+                and any(.[]; (.name | endswith(", \u0027microsoftEntra\u0027)]")) and .properties.state == "Enabled")
+                and any(.[]; (.name | endswith(", \u0027passwordMethod\u0027)]")) and .properties.state == "Disabled")
+              )
+              and ($runners | length == 1 and (.[0] |
+                .vmSize.value == "Standard_D2as_v5"
+                and .disablePasswordAuthentication.value == true and (has("adminPassword") | not)
+                and (.nicConfigurations.value | length == 1 and (.[0] |
+                  (.networkSecurityGroupResourceId | type == "string")
+                  and (.ipConfigurations | length == 1 and
+                    (.[0] | keys) == ["name", "privateIPAddressVersion", "privateIPAllocationMethod", "subnetResourceId"])))
+              ))
+              and ([.. | objects | select(.outputs?.runnerNsgId? != null)] | length == 1 and (.[0] |
+                (.resources[] | select(.name | contains("vnet-{0}"))) as $vnet
+                | (.resources[] | select(.name | contains("endpoint-{0}"))) as $pe
+                | (.resources[] | select(.name | contains("endpoint-ip-{0}"))) as $ipRead
+                | (.resources[] | select(.name | contains("nsg-{0}-runner"))) as $nsg
+                | ($vnet.properties.parameters.subnets.value |
+                    map({name, privateEndpointNetworkPolicies}) | sort_by(.name) == [
+                      {"name":"snet-private-endpoint","privateEndpointNetworkPolicies":"Disabled"},
+                      {"name":"snet-runner","privateEndpointNetworkPolicies":"Disabled"}
+                    ])
+                  and ($ipRead.dependsOn // [] | any(contains("endpoint-{0}")))
+                  and ($ipRead.properties.parameters.name.value == $pe.properties.parameters.customNetworkInterfaceName.value)
+                  and ($ipRead.properties.template.outputs.ipv4Address.value |
+                    contains("Microsoft.Network/networkInterfaces") and endswith(".properties.privateIPAddress]"))
+                  and ($nsg.dependsOn // [] | any(contains("endpoint-ip-{0}")))
+                  and ($nsg.properties.parameters.securityRules.value |
+                    contains("format(\u0027{0}/32\u0027, reference(") and contains(".outputs.ipv4Address.value")
+                    and contains("\u0027destinationPortRange\u0027, \u00275432\u0027"))
+                  and (del(.resources[].properties.template) | [.. | strings |
+                    select(test("AzurePlatform(DNS|IMDS|LKM)"; "i"))] | length == 0)
+                  and (del(.resources[].properties.template) | [.. | strings |
+                    select(contains("Microsoft.Network/networkInterfaces"))] | length == 0)
+              ))
+          ' "$RUNNER_TEMP/p2-sql.arm.json" > /dev/null
+          bash -n labs/p2-sql/scripts/run-in-vm.sh
+          bash -n labs/p2-sql/scripts/check-bootstrap-id.sh
+          bash -n labs/p2-sql/scripts/snapshot-arm.sh
+          shellcheck labs/p2-sql/scripts/{run-in-vm,check-bootstrap-id,snapshot-arm}.sh
+
+      - name: Lint, compile and check the isolated P2 messaging lab
+        shell: bash
+        run: |
+          lab=labs/p2-messaging/infra/main.bicep
+          "$RUNNER_TEMP/bicep" restore "$lab"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$lab"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$lab" > "$RUNNER_TEMP/p2-data.arm.json"
+          jq -e '
+            def resources($type): [.resources[] | select(.type == $type)];
+            def nested($name): .resources[]
+              | select(.type == "Microsoft.Resources/deployments" and (.name | contains($name)));
+            resources("Microsoft.Resources/resourceGroups") as $groups
+            | (nested("namespace-{0}").properties.template) as $namespace
+            | (nested("network-{0}").properties.template) as $net
+            | (nested("data-services-{0}").properties.template) as $data
+            | (nested("runner-{0}").properties.template | nested("vm-{0}").properties.parameters) as $vm
+            | ($namespace | resources("Microsoft.ServiceBus/namespaces")[0]) as $bus
+            | ($namespace | resources("Microsoft.ServiceBus/namespaces/networkRuleSets")[0]) as $network
+            | ($data | resources("Microsoft.Storage/storageAccounts")[0]) as $storage
+            | ($data | resources("Microsoft.Storage/storageAccounts/blobServices/containers")[0]) as $raw
+            | ($data | resources("Microsoft.ServiceBus/namespaces/queues")[0]) as $queue
+            | ($data | resources("Microsoft.Resources/deployments")[0]) as $endpoints
+            | (."$schema" | endswith("/subscriptionDeploymentTemplate.json#"))
+              and .parameters.environmentName.allowedValues == ["edi-horizondb-p2-messaging"]
+              and .parameters.location.allowedValues == ["japaneast"]
+              and .parameters.deploymentStage.allowedValues == ["namespace", "full"]
+              and ($groups | length == 1 and .[0].name == "[format(\u0027rg-{0}\u0027, parameters(\u0027environmentName\u0027))]")
+              and ([nested("")] | length == 4 and all(.[];
+                .resourceGroup == $groups[0].name and .subscriptionId == null
+                and .properties.mode == "Incremental" and .properties.templateLink == null
+                and (if (.name | contains("namespace-{0}")) then .condition == null
+                     else .condition == "[variables(\u0027deployFull\u0027)]" end)))
+              and ($namespace.resources | length == 2)
+              and ($data.resources | length == 7)
+              and $data.variables.labTenants == ["a", "b"]
+              and ($data.variables.roles | map(.guid) == [
+                "ba92f5b4-2d11-453d-a403-e96b0029c9fe", "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
+                "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39", "4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0"])
+              and ($data | resources("Microsoft.Authorization/roleAssignments") | length == 2
+                and all(.[];
+                  .properties.principalType == "ServicePrincipal"
+                  and (.properties.principalId | contains("Microsoft.ManagedIdentity/userAssignedIdentities"))
+                  and (if .copy.name == "blobAccess" then (.scope | contains("blobServices/containers") and contains("raw-{0}"))
+                    elif .copy.name == "busAccess" then (.scope | contains("namespaces/queues") and contains("outbox-{0}"))
+                    else false end)))
+              and ($storage | .kind == "StorageV2" and .sku.name == "Standard_LRS"
+                and (.properties | .publicNetworkAccess == "Disabled"
+                  and .networkAcls == {"bypass":"None","defaultAction":"Deny"}
+                  and .allowSharedKeyAccess == false and .allowBlobPublicAccess == false
+                  and .supportsHttpsTrafficOnly == true and .minimumTlsVersion == "TLS1_2"))
+              and ($raw | .name | contains("raw-{0}")) and $raw.properties.publicAccess == "None"
+              and ($bus | .sku == {"name":"Premium","tier":"Premium","capacity":1}
+                and (.properties | .publicNetworkAccess == "Disabled"
+                  and .disableLocalAuth == true and .minimumTlsVersion == "1.2"))
+              and ($network.properties == {"publicNetworkAccess":"Disabled","defaultAction":"Deny",
+                "trustedServiceAccessEnabled":false,"ipRules":[],"virtualNetworkRules":[]})
+              and ($queue | (.name | contains("outbox-{0}"))
+                and (.properties | .requiresDuplicateDetection == true and .requiresSession == false
+                  and .deadLetteringOnMessageExpiration == true))
+              and ($data.variables.privateLinkTargets | map(.groupId) == ["blob", "namespace"]
+                and (.[0].privateDnsZoneIds == ["[parameters(\u0027blobPrivateDnsZoneId\u0027)]"])
+                and (.[1].privateDnsZoneIds == "[parameters(\u0027serviceBusPrivateDnsZoneIds\u0027)]"))
+              and ($endpoints | .copy.count == "[length(variables(\u0027privateLinkTargets\u0027))]"
+                and .resourceGroup == null and .subscriptionId == null
+                and (.properties | .mode == "Incremental" and .templateLink == null
+                  and (.parameters | (.subnetResourceId.value | contains("privateEndpointSubnetId"))
+                    and .enableTelemetry.value == false
+                    and .roleAssignments == null
+                    and (.privateLinkServiceConnections.value | length == 1)
+                    and (.privateDnsZoneGroup.value.privateDnsZoneGroupConfigs |
+                      contains("privateDnsZoneIds") and contains("privateDnsZoneResourceId")))))
+              and ($net | nested("vnet-{0}").properties.parameters.subnets.value |
+                length == 2 and all(.[]; .defaultOutboundAccess == false and .privateEndpointNetworkPolicies == "Disabled")
+                and (.[0] | .name == "snet-runner" and (.networkSecurityGroupResourceId | contains("nsg-{0}-runner"))
+                  and (.natGatewayResourceId | contains("nat-{0}")))
+                and (.[1] | .name == "snet-private-endpoint" and .natGatewayResourceId == null))
+              and ($vm | .vmSize.value == "Standard_D2as_v5" and .securityType.value == "TrustedLaunch"
+                and .disablePasswordAuthentication.value == true and .adminPassword == null
+                and .managedIdentities.value.systemAssigned == false
+                and (.nicConfigurations.value | length == 1 and (.[0].ipConfigurations | length == 1
+                  and (.[0] | keys) == ["name", "privateIPAddressVersion", "privateIPAllocationMethod", "subnetResourceId"])))
+              and ([.. | strings | select(test("listKeys\\("; "i"))] | length == 0)
+          ' "$RUNNER_TEMP/p2-data.arm.json" > /dev/null
+
+      - name: Lint, compile and check the isolated P2 end-to-end lab
+        shell: bash
+        run: |
+          lab=labs/p2-e2e
+          "$RUNNER_TEMP/bicep" restore "$lab/infra/main.bicep"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$lab/infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$lab/infra/main.bicep" > "$RUNNER_TEMP/p2-e2e.arm.json"
+          python3 -I -B "$lab/scripts/arm-gate.py" template "$RUNNER_TEMP/p2-e2e.arm.json" --negative
+          python3 -I -B "$lab/scripts/arm-gate.py" self-test
+          for script in "$lab"/scripts/*.sh; do
+            bash -n "$script"
+            shellcheck "$script"
+          done
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          for source in ("scripts", "hooks"):
+              for path in sorted((Path("labs/p2-e2e") / source).glob("*.py")):
+                  compile(path.read_bytes(), str(path), "exec")
+          PY
+          python3 -B -m unittest discover -s "$lab/hooks" -p 'test_*.py'
+          python3 -B -m unittest discover -s "$lab/scripts" -p 'test_*.py'
+
+      - name: Validate the isolated P2 public-path control
+        shell: bash
+        run: |
+          lab=labs/p2-public-control
+          "$RUNNER_TEMP/bicep" lint --no-restore "$lab/infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$lab/infra/main.bicep" > "$RUNNER_TEMP/p2-public-control.arm.json"
+          python3 -I -B "$lab/scripts/gate.py" template --template "$RUNNER_TEMP/p2-public-control.arm.json"
+          shellcheck "$lab/scripts/"*.sh
+          python3 -B -m unittest discover -s "$lab/scripts"
+
+      - name: Lint and compile the isolated P3 WORM lab
+        shell: bash
+        run: |
+          infra=labs/p3/audit-worm/infra/main.bicep
+          "$RUNNER_TEMP/bicep" lint --no-restore "$infra"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$infra" > "$RUNNER_TEMP/p3-worm.arm.json"
+          jq -e '
+            all(.. | strings; test("AzurePlatform(DNS|IMDS)"; "i") | not)
+            and ([.. | objects | select(.type == "Microsoft.Network/virtualNetworks/subnets")] | length == 0)
+            and ([.. | objects | select(.type == "Microsoft.Network/virtualNetworks") | .properties.subnets]
+              | length == 1 and (.[0] | length == 2 and all(.[]; .properties.defaultOutboundAccess == false)))
+          ' "$RUNNER_TEMP/p3-worm.arm.json" > /dev/null
+
+      - name: Verify the isolated P3 exporter lab and install-egress guard
+        shell: bash
+        run: |
+          BICEP="$RUNNER_TEMP/bicep" python3 -I -B labs/p3/audit-blob-integration/tests/check-template-shape.py
+          shellcheck labs/p3/audit-blob-integration/scripts/*.sh
+
+      - name: Verify the isolated P3 audit notice queue profile
+        shell: bash
+        run: |
+          lab=labs/p3/audit-notification/infra/main.bicep
+          "$RUNNER_TEMP/bicep" lint --no-restore "$lab"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$lab" | jq -e '
+            def resources($type): [.resources[] | select(.type == $type)];
+            (resources("Microsoft.Resources/resourceGroups")[0]) as $group
+            | (resources("Microsoft.Resources/deployments")) as $deployments
+            | ($deployments[] | select(.name | contains("namespace-{0}"))) as $namespace
+            | ($deployments[] | select(.name | contains("private-route-{0}"))) as $route
+            | ($deployments[] | select(.name | contains("private-rbac-{0}"))) as $rbac
+            | $namespace.properties.template as $broker
+            | $route.properties.template as $private
+            | $rbac.properties.template as $grants
+            | (."$schema" | endswith("/subscriptionDeploymentTemplate.json#"))
+              and .parameters.environmentName.allowedValues == ["edi-horizondb-p3-audit-notices"]
+              and .parameters.location.allowedValues == ["japaneast"]
+              and .parameters.deploymentStage.allowedValues == ["namespace", "private-route", "private-rbac"]
+              and (.parameters.deploymentStage | has("defaultValue") | not)
+              and .parameters.networkDefaultAction.allowedValues == ["Deny", "Allow"]
+              and .parameters.networkDefaultAction.defaultValue == "Deny"
+              and ([.parameters.pinnedNamespaceId, .parameters.senderPrincipalId, .parameters.receiverPrincipalId]
+                | all(.[]; .defaultValue == ""))
+              and (.variables.tags | endswith("if(equals(parameters(\u0027networkDefaultAction\u0027), \u0027Allow\u0027), createObject(\u0027noticeNetworkMode\u0027, \u0027PrivateLinkOnly\u0027), createObject()))]"))
+              and .variables.groupName == "[format(\u0027rg-{0}\u0027, parameters(\u0027environmentName\u0027))]"
+              and .variables.namespaceId == "[resourceId(subscription().subscriptionId, variables(\u0027groupName\u0027), \u0027Microsoft.ServiceBus/namespaces\u0027, variables(\u0027namespaceName\u0027))]"
+              and .variables.pinnedNamespaceName == "[if(equals(toLower(parameters(\u0027pinnedNamespaceId\u0027)), toLower(variables(\u0027namespaceId\u0027))), variables(\u0027namespaceName\u0027), \u0027\u0027)]"
+              and .variables.distinctReceiverPrincipalId == "[if(equals(toLower(parameters(\u0027receiverPrincipalId\u0027)), toLower(parameters(\u0027senderPrincipalId\u0027))), \u0027\u0027, parameters(\u0027receiverPrincipalId\u0027))]"
+              and (.resources | length == 4)
+              and ($group.name == "[variables(\u0027groupName\u0027)]")
+              and ($group.condition == "[equals(parameters(\u0027deploymentStage\u0027), \u0027namespace\u0027)]")
+              and ($group.tags == "[variables(\u0027tags\u0027)]")
+              and all($deployments[]; .resourceGroup == $group.name and .subscriptionId == null
+                and .properties.mode == "Incremental" and .properties.templateLink == null)
+              and ($namespace.condition == $group.condition)
+              and ($namespace.properties.parameters.tags.value == $group.tags)
+              and ($namespace.dependsOn == ["[subscriptionResourceId(\u0027Microsoft.Resources/resourceGroups\u0027, variables(\u0027groupName\u0027))]"])
+              and ($namespace.properties.parameters.networkDefaultAction.value ==
+                "[parameters(\u0027networkDefaultAction\u0027)]")
+              and ($broker.parameters.networkDefaultAction.allowedValues == ["Deny", "Allow"])
+              and ($route.condition == "[equals(parameters(\u0027deploymentStage\u0027), \u0027private-route\u0027)]")
+              and ($route.properties.parameters.tags.value == $group.tags)
+              and ($rbac.condition == "[equals(parameters(\u0027deploymentStage\u0027), \u0027private-rbac\u0027)]")
+              and all($route, $rbac; .dependsOn == null
+                and .properties.parameters.namespaceName.value == "[variables(\u0027pinnedNamespaceName\u0027)]"
+                and (.properties.template.parameters.namespaceName | .minLength == 25 and .maxLength == 25))
+              and ($rbac.properties.parameters.senderPrincipalId.value == "[parameters(\u0027senderPrincipalId\u0027)]")
+              and ($rbac.properties.parameters.receiverPrincipalId.value == "[variables(\u0027distinctReceiverPrincipalId\u0027)]")
+              and ($broker.resources | map(.type) | sort == [
+                "Microsoft.ServiceBus/namespaces", "Microsoft.ServiceBus/namespaces/networkRuleSets"
+              ])
+              and ($broker | resources("Microsoft.ServiceBus/namespaces")[0] |
+                .sku == {"name":"Premium","tier":"Premium","capacity":1}
+                and .tags == "[parameters(\u0027tags\u0027)]"
+                and .properties == {"premiumMessagingPartitions":1,"publicNetworkAccess":"Disabled",
+                  "disableLocalAuth":true,"minimumTlsVersion":"1.2"})
+              and ($broker | resources("Microsoft.ServiceBus/namespaces/networkRuleSets")[0].properties |
+                . == {"publicNetworkAccess":"Disabled","defaultAction":"[parameters(\u0027networkDefaultAction\u0027)]",
+                  "trustedServiceAccessEnabled":false,"ipRules":[],"virtualNetworkRules":[]})
+              and ($private.resources | map(.type) | sort == [
+                "Microsoft.ManagedIdentity/userAssignedIdentities", "Microsoft.ManagedIdentity/userAssignedIdentities",
+                "Microsoft.Network/privateDnsZones", "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                "Microsoft.Network/privateEndpoints", "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                "Microsoft.Network/virtualNetworks", "Microsoft.ServiceBus/namespaces/queues"
+              ])
+              and ($private | resources("Microsoft.ServiceBus/namespaces/queues")[0] |
+                (.name | endswith("\u0027p3-audit-notices\u0027)]"))
+                and .properties == {"requiresSession":false,"requiresDuplicateDetection":false,
+                  "duplicateDetectionHistoryTimeWindow":"PT10M","enablePartitioning":false,
+                  "maxMessageSizeInKilobytes":1024,"maxSizeInMegabytes":1024,
+                  "lockDuration":"PT1M","defaultMessageTimeToLive":"P1D","maxDeliveryCount":5,
+                  "deadLetteringOnMessageExpiration":true,"autoDeleteOnIdle":"P10675199DT2H48M5.4775807S"})
+              and ($private | resources("Microsoft.ManagedIdentity/userAssignedIdentities") |
+                all(.[]; .properties == {"isolationScope":"None"}))
+              and ($grants.variables.sendRole | endswith("\u002769a216fc-b8fb-44d8-bc22-1f3c2cd27a39\u0027)]"))
+              and ($grants.variables.receiveRole | endswith("\u00274f6d3b9b-027b-4f4c-9142-0e5a2a2247e0\u0027)]"))
+              and ([$grants.parameters.senderPrincipalId, $grants.parameters.receiverPrincipalId]
+                | all(.[]; .minLength == 36 and .maxLength == 36 and (has("defaultValue") | not)))
+              and ($grants.resources | length == 2 and all(.[]; .type == "Microsoft.Authorization/roleAssignments")
+                and all(.[]; .dependsOn == null)
+                and all(.[];
+                  .scope == "[resourceId(\u0027Microsoft.ServiceBus/namespaces/queues\u0027, parameters(\u0027namespaceName\u0027), \u0027p3-audit-notices\u0027)]"
+                  and .properties.principalType == "ServicePrincipal"
+                  and (.name | startswith("[guid(") and (contains("reference(") | not)))
+                and any(.[]; .properties.roleDefinitionId == "[variables(\u0027sendRole\u0027)]"
+                  and .properties.principalId == "[parameters(\u0027senderPrincipalId\u0027)]"
+                  and (.name | contains("id-{0}-sender")))
+                and any(.[]; .properties.roleDefinitionId == "[variables(\u0027receiveRole\u0027)]"
+                  and .properties.principalId == "[parameters(\u0027receiverPrincipalId\u0027)]"
+                  and (.name | contains("id-{0}-receiver"))))
+              and ($private | resources("Microsoft.Network/virtualNetworks")[0].properties |
+                .privateEndpointVNetPolicies == "Disabled"
+                and (.subnets | length == 1 and .[0].name == "snet-endpoints"
+                  and .[0].properties.defaultOutboundAccess == false
+                  and .[0].properties.privateEndpointNetworkPolicies == "Disabled"))
+              and ($private | resources("Microsoft.Network/privateEndpoints")[0].properties |
+                .ipVersionType == "IPv4" and (.subnet.id | contains("/subnets/snet-endpoints"))
+                and .privateLinkServiceConnections == [{"name":"servicebus","properties":{
+                  "privateLinkServiceId":"[resourceId(\u0027Microsoft.ServiceBus/namespaces\u0027, parameters(\u0027namespaceName\u0027))]",
+                  "groupIds":["namespace"]}}])
+              and ($private | resources("Microsoft.Network/privateDnsZones")[0].name == "privatelink.servicebus.windows.net")
+              and ($private | resources("Microsoft.Network/privateDnsZones/virtualNetworkLinks")[0].properties |
+                .registrationEnabled == false and .resolutionPolicy == "Default")
+              and ($private | resources("Microsoft.Network/privateEndpoints/privateDnsZoneGroups")[0].properties
+                .privateDnsZoneConfigs | length == 1 and .[0].name == "servicebus"
+                and (.[0].properties.privateDnsZoneId | contains("privatelink.servicebus.windows.net"))
+                and (.[0] | keys == ["name", "properties"]) and (.[0].properties | keys == ["privateDnsZoneId"]))
+          ' >/dev/null
+          python3 -B -m unittest discover -s labs/p3/audit-notification
+
+      - name: Verify the isolated P3 brokerless audit feed profile
+        shell: bash
+        run: |
+          lab=labs/p3/audit-notice-feed
+          "$RUNNER_TEMP/bicep" lint --no-restore "$lab/infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$lab/infra/main.bicep" > "$RUNNER_TEMP/p3-notice-feed.arm.json"
+          python3 -I -B "$lab/tests/check-template-shape.py" "$RUNNER_TEMP/p3-notice-feed.arm.json"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$lab/access/infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$lab/access/infra/main.bicep" > "$RUNNER_TEMP/p3-notice-feed-access.arm.json"
+          python3 -I -B "$lab/access/tests/check-template-shape.py" "$RUNNER_TEMP/p3-notice-feed-access.arm.json"
+
+      - name: Compile the isolated P3 Key Vault rotation lab
+        shell: bash
+        run: |
+          infra=labs/p3/secret-rotation/infra/main.bicep
+          "$RUNNER_TEMP/bicep" restore "$infra"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$infra"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$infra" > "$RUNNER_TEMP/p3-rotation.arm.json"
+          jq -e '
+            (.resources[] | select(.type == "Microsoft.Resources/deployments").properties.template) as $lab
+            | .parameters.environmentName.allowedValues ==
+                ["edi-horizondb-p3-secret-rotation","edi-horizondb-p3-cert-rotation"]
+            and .parameters.location.allowedValues == ["japaneast"]
+            and .variables.certificateLab ==
+                "[equals(parameters(\u0027environmentName\u0027), \u0027edi-horizondb-p3-cert-rotation\u0027)]"
+            and $lab.variables.roles == {
+              writer:"[if(parameters(\u0027certificateLab\u0027), \u0027a4417e6f-fecd-4de8-b567-7b0420556985\u0027, \u0027b86a8fe4-44ce-4948-aee5-eccb2c155cd7\u0027)]",
+              reader:"4633458b-17de-408a-b874-0445c86b69e6"
+            }
+            and ($lab.resources | map(select(.type == "Microsoft.Authorization/roleAssignments"))
+              | length == 1 and (.[0] | .properties.principalType == "ServicePrincipal"
+                and .scope == "[resourceId(\u0027Microsoft.KeyVault/vaults\u0027, parameters(\u0027vaultName\u0027))]"))
+            and ([.. | objects | select(.type == "Microsoft.KeyVault/vaults") | .properties]
+              | length == 1 and (.[0] | .publicNetworkAccess == "Disabled"
+                and .enableRbacAuthorization == true and .enablePurgeProtection == true
+                and .enableSoftDelete == true and .accessPolicies == []
+                and .networkAcls.bypass == "None" and .networkAcls.defaultAction == "Deny"))
+            and all(.. | objects | .type? // empty;
+              . != "Microsoft.KeyVault/vaults/secrets" and . != "Microsoft.KeyVault/vaults/certificates")
+          ' "$RUNNER_TEMP/p3-rotation.arm.json" > /dev/null
+
+      - name: Verify the isolated P3 HorizonDB HA and restore templates
+        shell: bash
+        run: |
+          export BICEP="$RUNNER_TEMP/bicep"
+          python3 -I -B labs/p3/ha-pitr/tests/check-template-shape.py
+          shellcheck labs/p3/ha-pitr/infra/check-bootstrap-id.sh labs/p3/ha-pitr/ops/prepare-client.sh
+          restore=labs/p3/pitr-restore/infra/main.bicep
+          "$BICEP" lint --no-restore "$restore"
+          "$BICEP" build --no-restore --stdout "$restore" > "$RUNNER_TEMP/p3-pitr.arm.json"
+          jq -e '
+            .parameters.location.allowedValues == ["japaneast"]
+            and (.resources | length == 1 and (.[0] |
+              .type == "Microsoft.Resources/deployments" and .subscriptionId == null
+              and .resourceGroup == "[format(\u0027rg-{0}\u0027, variables(\u0027labName\u0027))]"
+              and .properties.mode == "Incremental" and .properties.templateLink == null))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters") | .properties]
+              | length == 1 and (.[0] | .creationMode == "PointInTimeRestore"
+                and .network.publicAccess == "Disabled" and (has("postgreSqlVersion") | not)
+                and .creationSourceClusterResourceId ==
+                  "[resourceId(\u0027Microsoft.HorizonDb/clusters\u0027, parameters(\u0027sourceClusterName\u0027))]"
+                and .pointInTimeUtc == "[parameters(\u0027pointInTimeUtc\u0027)]"))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters/authentications")]
+              | length == 2 and any(.[]; (.name | contains("microsoftEntra")) and .properties.state == "Enabled")
+                and any(.[]; (.name | contains("passwordMethod")) and .properties.state == "Disabled"))
+            and all(.. | objects | .type? // empty;
+              . != "Microsoft.Authorization/roleAssignments" and . != "Microsoft.Compute/virtualMachines")
+          ' "$RUNNER_TEMP/p3-pitr.arm.json" > /dev/null
+
+      - name: Verify the isolated P3 managed audit DDL lab
+        shell: bash
+        run: |
+          infra=labs/p3/audit-ddl/infra
+          "$RUNNER_TEMP/bicep" lint --no-restore "$infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$infra/main.bicep" > "$RUNNER_TEMP/p3-audit-ddl.arm.json"
+          shellcheck "$infra/check-scope.sh"
+          jq -e '
+            .parameters.environmentName.allowedValues == ["edi-horizondb-p3-audit-ddl","edi-horizondb-p3-notice-sql"]
+            and .parameters.location.allowedValues == ["japaneast"]
+            and .parameters.deploymentStage.allowedValues == ["identities","sql"]
+            and .parameters.allowInstallHttps.defaultValue == false
+            and .variables.auditRoles ==
+              ["bootstrap","manager","installer","tenant-a","tenant-b","exporter","reconciler"]
+            and .variables.noticeTrial ==
+              "[equals(parameters(\u0027environmentName\u0027), \u0027edi-horizondb-p3-notice-sql\u0027)]"
+            and .variables.identityRoles ==
+              "[if(variables(\u0027noticeTrial\u0027), concat(variables(\u0027auditRoles\u0027), createArray(\u0027publisher\u0027, \u0027receiver\u0027)), variables(\u0027auditRoles\u0027))]"
+            and (.resources | length == 5 and (.[1] | .condition == "[not(variables(\u0027deploySql\u0027))]"
+              and .copy.count == "[length(variables(\u0027identityRoles\u0027))]")
+              and all(.[] | select(.type == "Microsoft.Resources/deployments");
+                .subscriptionId == null and .properties.mode == "Incremental"
+                and .properties.templateLink == null and (.properties.parameters | has("roleAssignments") | not)))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters") | .properties]
+              | length == 1 and (.[0] | .network.publicAccess == "Disabled" and .postgreSqlVersion == "17"))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters/pools") | .properties]
+              | length == 1 and (.[0] | .nodeCount == 1 and .highAvailability.mode == "Disabled"))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters/authentications")]
+              | length == 2 and any(.[]; (.name | contains("microsoftEntra")) and .properties.state == "Enabled")
+                and any(.[]; (.name | contains("passwordMethod")) and .properties.state == "Disabled"))
+            and ([.. | objects | select(.type == "Microsoft.Network/virtualNetworks") | .properties.subnets]
+              | length == 1 and (.[0] | length == 2 and all(.[]; .properties.defaultOutboundAccess == false)))
+            and all(.. | objects | select(.type == "Microsoft.Authorization/roleAssignments");
+              .copy.count == "[length(coalesce(variables(\u0027formattedRoleAssignments\u0027), createArray()))]")
+          ' "$RUNNER_TEMP/p3-audit-ddl.arm.json" > /dev/null
+
+      - name: Verify the isolated P3 EDI HA infrastructure
+        shell: bash
+        run: |
+          infra=labs/p3/edi-ha/infra
+          "$RUNNER_TEMP/bicep" restore "$infra/main.bicep"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$infra/main.bicep" > "$RUNNER_TEMP/p3-edi-ha.arm.json"
+          shellcheck "$infra/check-scope.sh"
+          export AZURE_ENV_NAME=edi-horizondb-p3-edi-ha AZURE_LOCATION=japaneast
+          export AZURE_P3_EDI_HA_RUN_ID=p3-ediha-20260101t0000z AZURE_P3_EDI_HA_EXPIRES_AT=2026-01-01T01:00:00Z
+          unset AZURE_P3_EDI_HA_TOPOLOGY
+          AZURE_P3_EDI_HA_STAGE=foundation "$RUNNER_TEMP/bicep" build-params --no-restore --stdout "$infra/main.bicepparam" |
+            jq -e --slurpfile arm "$RUNNER_TEMP/p3-edi-ha.arm.json" '
+              (.templateJson | fromjson) == $arm[0] and ((.parametersJson | fromjson).parameters |
+                .topology.value == "legacy" and .deploymentStage.value == "foundation" and
+                .allowInstallHttps.value == false and .heldPrincipalIds.value == {})' > /dev/null
+          AZURE_P3_EDI_HA_TOPOLOGY=held AZURE_P3_EDI_HA_STAGE=dependencies \
+            "$RUNNER_TEMP/bicep" build-params --no-restore --stdout "$infra/main.bicepparam" |
+            jq -e --slurpfile arm "$RUNNER_TEMP/p3-edi-ha.arm.json" '
+              (.templateJson | fromjson) == $arm[0] and ((.parametersJson | fromjson).parameters |
+                .deploymentStage.value == "dependencies" and .topology.value == "held" and
+                .allowInstallHttps.value == false and .sshPublicKey.value == "" and
+                .heldEndpointIps.value == {db:"",blob:"",bus:""})' > /dev/null
+          # Even a stale install flag cannot open egress in the compiled closed profile.
+          for stage in full closed; do
+            AZURE_P3_EDI_HA_TOPOLOGY=held AZURE_P3_EDI_HA_STAGE="$stage" AZURE_P3_EDI_HA_ALLOW_INSTALL_HTTPS=true \
+              AZURE_P3_EDI_HA_SSH_PUBLIC_KEY='fixture-public-key' \
+              AZURE_P3_EDI_HA_PE_IPS='{"db":"10.66.0.68","blob":"10.66.0.69","bus":"10.66.0.70"}' \
+              "$RUNNER_TEMP/bicep" build-params --no-restore --stdout "$infra/main.bicepparam" |
+              jq -e --arg stage "$stage" --slurpfile arm "$RUNNER_TEMP/p3-edi-ha.arm.json" '
+                (.templateJson | fromjson) == $arm[0] and ((.parametersJson | fromjson).parameters |
+                  .topology.value == "held" and .deploymentStage.value == $stage and
+                  .allowInstallHttps.value == ($stage == "full") and .sshPublicKey.value == "fixture-public-key" and
+                  .heldEndpointIps.value == {db:"10.66.0.68",blob:"10.66.0.69",bus:"10.66.0.70"})' > /dev/null
+          done
+          jq -e '
+            .resources.labGroup.name as $group
+            | .resources.network.properties.parameters.resultPeers as $peers
+            | "[and(variables(\u0027deployRunners\u0027), variables(\u0027held\u0027))]" as $held_runners
+            | .parameters.environmentName.allowedValues == ["edi-horizondb-p3-edi-ha"]
+            and .parameters.location.allowedValues == ["japaneast"]
+            and .parameters.deploymentStage.allowedValues == ["foundation","dependencies","full","closed"]
+            and .parameters.topology.allowedValues == ["legacy","held"] and .parameters.topology.defaultValue == "legacy"
+            and .parameters.allowInstallHttps.defaultValue == false
+            and .variables.held == "[equals(parameters(\u0027topology\u0027), \u0027held\u0027)]"
+            and .variables.deployFull == "[equals(parameters(\u0027deploymentStage\u0027), \u0027full\u0027)]"
+            and .variables.deployClosed == "[and(variables(\u0027held\u0027), equals(parameters(\u0027deploymentStage\u0027), \u0027closed\u0027))]"
+            and .variables.deployRunners == "[or(variables(\u0027deployFull\u0027), variables(\u0027deployClosed\u0027))]"
+            and .variables.installEgress == "[and(variables(\u0027deployFull\u0027), parameters(\u0027allowInstallHttps\u0027))]"
+            and .variables.heldStage == "[if(variables(\u0027deployDependencies\u0027), \u0027dependencies\u0027, if(variables(\u0027deployClosed\u0027), \u0027closed\u0027, \u0027install\u0027))]"
+            and .variables.deployDependencies == "[if(variables(\u0027held\u0027), equals(parameters(\u0027deploymentStage\u0027), \u0027dependencies\u0027), variables(\u0027deployFull\u0027))]"
+            and .resources.network.condition == "[variables(\u0027deployNetwork\u0027)]"
+            and .variables.deployNetwork == "[or(variables(\u0027deployDependencies\u0027), variables(\u0027deployRunners\u0027))]"
+            and (.resources | [.database, .dataServices, .endpoints] | all(.condition == "[variables(\u0027deployDependencies\u0027)]"))
+            and .resources.dataServices.properties.parameters.principalIds == "[if(variables(\u0027held\u0027), createObject(\u0027value\u0027, parameters(\u0027heldPrincipalIds\u0027)), createObject(\u0027value\u0027, createObject()))]"
+            and (.resources.endpoints | (.dependsOn | index("network") != null)
+              and (.properties.parameters | all(.[]; .value | if type == "string" then contains("reference(") | not else true end)
+                and .readDatabaseIp.value == "[not(variables(\u0027held\u0027))]"))
+            and .variables.runnerIps == {a:"10.66.0.4",observer:"10.66.0.5",b:"10.66.0.6",bootstrap:"10.66.0.7"}
+            and (.variables.profiles | map(.role) == ["bootstrap","a","b","observer"]
+              and all(.[]; .ip == ("[variables(\u0027runnerIps\u0027)." + .role + "]")))
+            and (.variables.profiles | map(.roles | length) == [1,5,5,0]
+              and ([.[].roles[]] | unique | length) == 11)
+            and .variables.dataObservers == [
+              {role:"sql-observer",ip:"10.66.0.8",port:"8444",roles:["sql-observer-a"]},
+              {role:"blob-observer",ip:"10.66.0.9",port:"8445",roles:["blob-observer-a"]},
+              {role:"bus-observer",ip:"10.66.0.10",port:"8446",roles:["bus-observer-a"]}
+            ]
+            and .variables.activeProfiles == "[if(variables(\u0027held\u0027), concat(variables(\u0027profiles\u0027), variables(\u0027dataObservers\u0027)), variables(\u0027profiles\u0027))]"
+            and .variables.identityRoles == "[flatten(map(variables(\u0027activeProfiles\u0027), lambda(\u0027profile\u0027, lambdaVariables(\u0027profile\u0027).roles)))]"
+            and .resources.identities.condition == "[and(not(variables(\u0027held\u0027)), equals(parameters(\u0027deploymentStage\u0027), \u0027foundation\u0027))]"
+            and (.resources.heldIdentities | .name == "held-foundation-identities"
+              and .condition == "[and(variables(\u0027held\u0027), equals(parameters(\u0027deploymentStage\u0027), \u0027foundation\u0027))]"
+              and .properties.parameters.roles.value == "[variables(\u0027identityRoles\u0027)]"
+              and (.properties.template.resources | keys == ["identities"])
+              and (.properties.template.resources.identities
+                | .type == "Microsoft.ManagedIdentity/userAssignedIdentities"
+                  and .apiVersion == "2024-11-30"
+                  and .name == "[format(\u0027id-{0}-{1}\u0027, parameters(\u0027environmentName\u0027), parameters(\u0027roles\u0027)[copyIndex()])]"
+                  and .copy.count == "[length(parameters(\u0027roles\u0027))]"))
+            and (.resources | length == 11 and all(.[] | select(.type == "Microsoft.Resources/deployments");
+              .resourceGroup == $group and .properties.mode == "Incremental"
+              and .properties.templateLink == null and .subscriptionId == null))
+            and ([.resources[] | select(.properties.parameters.nicConfigurations != null)]
+              | length == 1 and (.[0] | .condition == "[variables(\u0027deployRunners\u0027)]"
+                and .copy.count == "[length(variables(\u0027activeProfiles\u0027))]"
+                and (.dependsOn | index("heldNetwork") != null and index("network") != null)
+                and .properties.template.parameters.bootDiagnosticStorageAccountName.defaultValue == ""
+                and (.properties.parameters | .bootDiagnostics.value == "[variables(\u0027held\u0027)]"
+                  and .bootDiagnosticStorageAccountName == null
+                  and .managedIdentities.value.systemAssigned == false
+                  and (.managedIdentities.value.userAssignedResourceIds |
+                    startswith("[map(if(variables(\u0027held\u0027), createArray(), variables(\u0027activeProfiles\u0027)[copyIndex()].roles),"))
+                  and (.nicConfigurations.value | length == 1 and (.[0] |
+                    contains("\u0027Microsoft.Network/networkSecurityGroups\u0027, format(\u0027nsg-{0}-held-{1}\u0027")
+                    and contains("\u0027subnetResourceId\u0027, format(\u0027{0}/subnets/snet-runner\u0027, variables(\u0027vnetId\u0027))")
+                    and (contains("reference(") | not)
+                    and contains("\u0027privateIPAllocationMethod\u0027, \u0027Static\u0027, \u0027privateIPAddressVersion\u0027, \u0027IPv4\u0027, \u0027privateIPAddress\u0027, variables(\u0027activeProfiles\u0027)[copyIndex()].ip")
+                    and (contains("publicIPAddress") | not))))))
+            and ([.. | objects | select(.type == "Microsoft.Network/networkInterfaces") | .properties.networkSecurityGroup]
+              == ["[if(not(empty(parameters(\u0027networkSecurityGroupResourceId\u0027))), createObject(\u0027id\u0027, parameters(\u0027networkSecurityGroupResourceId\u0027)), null())]"])
+            and ([.resources[] | select(.properties.template.variables.installRule != null)
+              | .properties] | length == 1 and (.[0] |
+                .parameters.progressSenderIp.value == "[variables(\u0027runnerIps\u0027).a]"
+                and .parameters.progressObserverIp.value == "[variables(\u0027runnerIps\u0027).observer]"
+                and .parameters.held.value == "[variables(\u0027held\u0027)]"
+                and .parameters.runnerRulesOnly.value == "[and(variables(\u0027held\u0027), variables(\u0027deployRunners\u0027))]"
+                and .parameters.allowInstallHttps.value == "[variables(\u0027installEgress\u0027)]"
+                and (.template.resources | (.vnet.condition == .dns.condition and .vnet.condition == "[not(parameters(\u0027runnerRulesOnly\u0027))]")
+                  and .nat.condition == "[not(parameters(\u0027held\u0027))]"
+                  and (.heldNat.condition == .heldPublicIp.condition and .heldNat.condition == "[and(parameters(\u0027held\u0027), not(parameters(\u0027runnerRulesOnly\u0027)))]")
+                  and .heldNat.dependsOn == ["heldPublicIp"] and .heldPublicIp.zones == ["1","2","3"])
+                and $peers.value == "[map(variables(\u0027dataObservers\u0027), lambda(\u0027observer\u0027, createObject(\u0027role\u0027, lambdaVariables(\u0027observer\u0027).role, \u0027ip\u0027, lambdaVariables(\u0027observer\u0027).ip, \u0027port\u0027, lambdaVariables(\u0027observer\u0027).port)))]"
+                and (.template.variables |
+                  .runnerRules == [
+                    {name:"ReceiveProgress",direction:"Inbound",priority:100,protocol:"Tcp",source:"[parameters(\u0027progressSenderIp\u0027)]",destination:"[parameters(\u0027progressObserverIp\u0027)]",port:"8443",access:"Allow"},
+                    {name:"SendProgress",direction:"Outbound",priority:100,protocol:"Tcp",source:"[parameters(\u0027progressSenderIp\u0027)]",destination:"[parameters(\u0027progressObserverIp\u0027)]",port:"8443",access:"Allow"},
+                    {name:"DenyObserverDataPlane",direction:"Outbound",priority:105,protocol:"*",source:"[parameters(\u0027progressObserverIp\u0027)]",destination:"[variables(\u0027endpointPrefix\u0027)]",port:"*",access:"Deny"},
+                    {name:"DenyObserverInstallHttps",direction:"Outbound",priority:155,protocol:"Tcp",source:"[parameters(\u0027progressObserverIp\u0027)]",destination:"Internet",port:"443",access:"Deny"},
+                    {name:"AllowHorizonDbPrivateEndpoint",direction:"Outbound",priority:110,protocol:"Tcp",source:"*",destination:"[variables(\u0027endpointPrefix\u0027)]",port:"5432",access:"Allow"},
+                    {name:"AllowPrivateEndpointsHttps",direction:"Outbound",priority:120,protocol:"Tcp",source:"*",destination:"[variables(\u0027endpointPrefix\u0027)]",port:"443",access:"Allow"},
+                    {name:"DenyOtherOutbound",direction:"Outbound",priority:4096,protocol:"*",source:"*",destination:"*",port:"*",access:"Deny"}
+                  ] and .endpointPrefix == "10.66.0.64/26"
+                  and .inboundDeny == {name:"DenyOtherInbound",direction:"Inbound",priority:"[if(parameters(\u0027held\u0027), 109, 101)]",protocol:"*",source:"*",destination:"*",port:"*",access:"Deny"}
+                  and .agentRule == {name:"AllowRunCommandAzureHttps",direction:"Outbound",priority:150,protocol:"Tcp",source:"*",destination:"AzureCloud",port:"443",access:"Allow"}
+                  and .effectiveRules == "[concat(variables(\u0027runnerRules\u0027), createArray(variables(\u0027inboundDeny\u0027)), if(parameters(\u0027held\u0027), variables(\u0027resultRules\u0027), createArray()), if(or(not(parameters(\u0027held\u0027)), parameters(\u0027allowInstallHttps\u0027)), createArray(variables(\u0027agentRule\u0027)), createArray()), if(parameters(\u0027allowInstallHttps\u0027), createArray(variables(\u0027installRule\u0027)), createArray()))]"
+                  and .installRule == {name:"AllowInstallInternetHttps",direction:"Outbound",priority:160,protocol:"Tcp",source:"*",destination:"Internet",port:"443",access:"Allow"})
+                and ([.template.resources[] | select(.type == "Microsoft.Network/networkSecurityGroups")
+                  | .properties.securityRules] | length == 1 and (.[0] |
+                    startswith("[map(variables(\u0027effectiveRules\u0027),")
+                    and contains("\u0027sourceAddressPrefix\u0027, lambdaVariables(\u0027rule\u0027).source")
+                    and contains("\u0027destinationAddressPrefix\u0027, lambdaVariables(\u0027rule\u0027).destination")))))
+            and (.resources.heldNetwork | .condition == $held_runners and .dependsOn == ["labGroup"]
+              and (.properties.parameters | .resultPeers == $peers
+                and .allowInstallHttps.value == "[variables(\u0027installEgress\u0027)]"
+                and .writer.value == "[variables(\u0027runnerIps\u0027).a]"
+                and .marker.value == "[variables(\u0027runnerIps\u0027).observer]"
+                and .endpointIps.value == "[parameters(\u0027heldEndpointIps\u0027)]")
+              and (.properties.template.variables | .dataAccess == {
+                a:["db","blob","bus"],b:[],bootstrap:["db"],observer:[],
+                "sql-observer":["db"],"blob-observer":["blob"],"bus-observer":["bus"]
+              } and .dataFlows == [
+                {role:"db",destination:"[format(\u0027{0}/32\u0027, parameters(\u0027endpointIps\u0027).db)]",port:"5432"},
+                {role:"blob",destination:"[format(\u0027{0}/32\u0027, parameters(\u0027endpointIps\u0027).blob)]",port:"443"},
+                {role:"bus",destination:"[format(\u0027{0}/32\u0027, parameters(\u0027endpointIps\u0027).bus)]",port:"443"}
+              ])
+              and (.properties.template.resources.nsg.properties.parameters.securityRules.value |
+                contains("if(equals(parameters(\u0027profiles\u0027)[copyIndex()].role, \u0027a\u0027), concat")
+                and contains("contains(variables(\u0027dataAccess\u0027)[parameters(\u0027profiles\u0027)[copyIndex()].role], lambdaVariables(\u0027flow\u0027).role)")
+                and contains("if(parameters(\u0027allowInstallHttps\u0027), createArray(__bicep.rule(\u0027AllowRunCommandAzureHttps\u0027, \u0027Outbound\u0027, 150, parameters(\u0027profiles\u0027)[copyIndex()].ip, \u0027AzureCloud\u0027, \u0027443\u0027, true())), createArray())")
+                and contains("if(and(parameters(\u0027allowInstallHttps\u0027), not(equals(parameters(\u0027profiles\u0027)[copyIndex()].role, \u0027observer\u0027))), createArray(__bicep.rule(\u0027AllowInstallInternetHttps\u0027, \u0027Outbound\u0027, 160, parameters(\u0027profiles\u0027)[copyIndex()].ip, \u0027Internet\u0027, \u0027443\u0027, true())), createArray())")
+                and contains("__bicep.rule(\u0027DenyOtherInbound\u0027, \u0027Inbound\u0027, 109, \u0027*\u0027, \u0027*\u0027, \u0027*\u0027, false())")
+                and contains("__bicep.rule(\u0027DenyOtherOutbound\u0027, \u0027Outbound\u0027, 4096, \u0027*\u0027, \u0027*\u0027, \u0027*\u0027, false())"))
+              and ([.. | objects | select(.type == "Microsoft.Network/networkSecurityGroups")
+                | .properties.copy[].name] == ["securityRules"]))
+            and (.resources.observerAccess |
+              .condition == "[variables(\u0027deployClosed\u0027)]"
+              and .dependsOn == ["labGroup"]
+              and .properties.parameters.principalIds.value == "[parameters(\u0027heldPrincipalIds\u0027)]"
+              and (.properties.template | .variables == {
+                blobReader:"[subscriptionResourceId(\u0027Microsoft.Authorization/roleDefinitions\u0027, \u00272a2b9908-6ea1-4ae2-8e65-a410df84e7d1\u0027)]",
+                busReceiver:"[subscriptionResourceId(\u0027Microsoft.Authorization/roleDefinitions\u0027, \u00274f6d3b9b-027b-4f4c-9142-0e5a2a2247e0\u0027)]"
+              } and (.resources | map(select(.existing != true)) | length == 2 and
+                all(.[]; .type == "Microsoft.Authorization/roleAssignments" and .properties.principalType == "ServicePrincipal"
+                  and (.properties.principalId | startswith("[parameters(\u0027principalIds\u0027)[")))
+                and any(.[]; (.scope | contains("Microsoft.Storage/storageAccounts/blobServices/containers") and contains("{0}/default/raw-a"))
+                  and (.properties.principalId | contains("id-{0}-blob-observer-a"))
+                  and .properties.roleDefinitionId == "[variables(\u0027blobReader\u0027)]")
+                and any(.[]; (.scope | contains("Microsoft.ServiceBus/namespaces/queues") and contains("{0}/outbox-a"))
+                  and (.properties.principalId | contains("id-{0}-bus-observer-a"))
+                  and .properties.roleDefinitionId == "[variables(\u0027busReceiver\u0027)]"))))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters") | .properties]
+              | length == 1 and (.[0] | .network.publicAccess == "Disabled" and .backup.geoRedundancy == "Disabled"))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters/pools") | .properties]
+              | length == 1 and (.[0] | .nodeCount == 2 and .highAvailability.mode == "ZoneRedundant"))
+            and ([.. | objects | select(.type == "Microsoft.HorizonDb/clusters/authentications")]
+              | length == 2 and any(.[]; (.name | contains("microsoftEntra")) and .properties.state == "Enabled")
+                and any(.[]; (.name | contains("passwordMethod")) and .properties.state == "Disabled"))
+            and ([.. | objects | select(.type == "Microsoft.ServiceBus/namespaces" and .existing != true) | .properties]
+              | length == 1 and (.[0] | .publicNetworkAccess == "Disabled" and .disableLocalAuth == true))
+            and ([.. | objects | select(.type == "Microsoft.Storage/storageAccounts" and .kind == "StorageV2") | .properties]
+              | length == 1 and (.[0] | .publicNetworkAccess == "Disabled"
+                and .allowSharedKeyAccess == false and .allowBlobPublicAccess == false))
+            and ([.. | objects | select(.type == "Microsoft.Network/virtualNetworks") | .properties.subnets]
+              | length == 1 and (.[0] | length == 2 and all(.[]; .properties.defaultOutboundAccess == false)))
+          ' "$RUNNER_TEMP/p3-edi-ha.arm.json" > /dev/null
+
+      - name: Verify the closed P3 EDI marker calibration topology
+        shell: bash
+        run: |
+          infra=labs/p3/edi-ha/calibration/infra
+          shellcheck "$infra/check-scope.sh"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$infra/main.bicep" > "$RUNNER_TEMP/p3-edi-calibration.arm.json"
+          jq -e '
+            .parameters.environmentName.allowedValues == ["edi-horizondb-p3-edi-calibration"]
+            and .parameters.location.allowedValues == ["japaneast"]
+            and ([.. | objects | select(has("peers")) | .peers] ==
+              [[{role:"emitter",ip:"10.66.0.4"},{role:"observer",ip:"10.66.0.5"}]])
+            and ([.. | objects | select(has("rules")) | .rules]
+              | length == 1 and (.[0] | sort_by(.name) == ([
+                {name:"DenyOtherInbound",direction:"Inbound",priority:4096,protocol:"*",source:"*",destination:"*",port:"*",access:"Deny"},
+                {name:"DenyOtherOutbound",direction:"Outbound",priority:4096,protocol:"*",source:"*",destination:"*",port:"*",access:"Deny"},
+                {name:"ReceiveCalibration",direction:"Inbound",priority:100,protocol:"Tcp",source:"[variables(\u0027peers\u0027)[0].ip]",destination:"[variables(\u0027peers\u0027)[1].ip]",port:"8443",access:"Allow"},
+                {name:"RunCommandAzureHttps",direction:"Outbound",priority:110,protocol:"Tcp",source:"*",destination:"AzureCloud",port:"443",access:"Allow"},
+                {name:"SendCalibration",direction:"Outbound",priority:100,protocol:"Tcp",source:"[variables(\u0027peers\u0027)[0].ip]",destination:"[variables(\u0027peers\u0027)[1].ip]",port:"8443",access:"Allow"}
+              ] | sort_by(.name))))
+            and ([.. | objects | select(.type == "Microsoft.Network/virtualNetworks") | .properties]
+              | length == 1 and (.[0] | .addressSpace.addressPrefixes == ["10.66.0.0/24"]
+                and .virtualNetworkPeerings == null and (.subnets | length == 1
+                  and (.[0].properties | .defaultOutboundAccess == false
+                    and .addressPrefix == "10.66.0.0/26" and has("natGateway") and has("networkSecurityGroup")))))
+            and ([.. | objects | select(has("nicConfigurations") and .nicConfigurations.value != null)]
+              | length == 1 and (.[0] | .managedIdentities == null and (.nicConfigurations.value[]
+                | keys == ["deleteOption","ipConfigurations","name"])
+                and (.nicConfigurations.value[].ipConfigurations == [{
+                  name:"primary",privateIPAllocationMethod:"Static",privateIPAddressVersion:"IPv4",
+                  privateIPAddress:"[variables(\u0027peers\u0027)[copyIndex()].ip]",
+                  subnetResourceId:("[format(\u0027{0}/subnets/{1}\u0027, resourceId(\u0027Microsoft.Network/virtualNetworks\u0027, format(\u0027vnet-{0}\u0027, parameters(\u0027name\u0027))), variables(\u0027subnetName\u0027))]")
+                }])))
+          ' "$RUNNER_TEMP/p3-edi-calibration.arm.json" > /dev/null
+
+      - name: Verify the isolated P3 Ubuntu runtime probe topology
+        shell: bash
+        run: |
+          infra=labs/p3/edi-ha/runtime/infra
+          shellcheck "$infra/check-scope.sh" "$infra/boot-probe.sh"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$infra/main.bicep"
+          "$RUNNER_TEMP/bicep" build --no-restore --stdout "$infra/main.bicep" > "$RUNNER_TEMP/p3-edi-runtime.arm.json"
+          jq -e '
+            . as $root
+            | [.. | objects | select(has("apiVersion") and has("type") and has("name"))] as $resources
+            | def resource($type): $resources[] | select(.type == $type);
+            (resource("Microsoft.Resources/resourceGroups")) as $group
+            | .parameters.environmentName.allowedValues == ["edi-horizondb-p3-edi-runtime"]
+            and .parameters.location.allowedValues == ["japaneast"]
+            and .parameters.probeMode.allowedValues == ["compatibility","trace-records"]
+            and ($resources | map(.type) | sort == [
+              "Microsoft.Compute/virtualMachines", "Microsoft.Network/networkInterfaces",
+              "Microsoft.Network/networkSecurityGroups", "Microsoft.Network/virtualNetworks",
+              "Microsoft.Resources/deployments", "Microsoft.Resources/resourceGroups"
+            ])
+            and ($group.name == "[format(\u0027rg-{0}\u0027, parameters(\u0027environmentName\u0027))]")
+            and (resource("Microsoft.Resources/deployments") |
+              .resourceGroup == $group.name and .subscriptionId == null
+              and .properties.mode == "Incremental" and (.properties.template | type == "object")
+              and .properties.templateLink == null)
+            and (resource("Microsoft.Compute/virtualMachines") | .identity == null and (.properties |
+              .hardwareProfile.vmSize == "Standard_D2as_v5"
+              and .storageProfile.imageReference == {
+                publisher:"Canonical",offer:"ubuntu-24_04-lts",sku:"server",version:"24.04.202611170"
+              }
+              and .storageProfile.osDisk.deleteOption == "Delete"
+              and .securityProfile == {securityType:"TrustedLaunch",uefiSettings:{secureBootEnabled:true,vTpmEnabled:true}}
+              and .osProfile.allowExtensionOperations == false
+              and .osProfile.linuxConfiguration.provisionVMAgent == false
+              and .osProfile.linuxConfiguration.disablePasswordAuthentication == true
+              and (.osProfile.customData | startswith("[base64(replace("))
+              and .diagnosticsProfile.bootDiagnostics == {enabled:true}
+              and (.networkProfile.networkInterfaces | length == 1 and .[0].properties.deleteOption == "Delete")))
+            and (resource("Microsoft.Network/virtualNetworks").properties |
+              .virtualNetworkPeerings == null and (.subnets | length == 1 and (.[0].properties |
+                .defaultOutboundAccess == false and .natGateway == null and .routeTable == null
+                and (.networkSecurityGroup.id | type == "string"))))
+            and (resource("Microsoft.Network/networkInterfaces").properties |
+              .enableIPForwarding == false and (.ipConfigurations | length == 1 and (.[0].properties |
+                .privateIPAddress == "10.76.14.4" and .publicIPAddress == null)))
+            and ([.. | objects | select(has("rules")) | .rules] == [[
+              {name:"DenyPlatformDns",direction:"Outbound",priority:100,destination:"AzurePlatformDNS"},
+              {name:"DenyOtherInbound",direction:"Inbound",priority:4096,destination:"*"},
+              {name:"DenyOtherOutbound",direction:"Outbound",priority:4096,destination:"*"}
+            ]])
+            and (resource("Microsoft.Network/networkSecurityGroups").properties.copy |
+              length == 1 and .[0].name == "securityRules" and (.[0].input.properties |
+                .access == "Deny" and .protocol == "*" and .sourceAddressPrefix == "*"
+                and .sourcePortRange == "*" and .destinationPortRange == "*"))
+          ' "$RUNNER_TEMP/p3-edi-runtime.arm.json" > /dev/null
+
+      - name: Verify the isolated P3 HorizonDB to WORM infrastructure
+        shell: bash
+        run: |
+          lab=labs/p3/audit-worm-horizondb
+          shellcheck "$lab/infra/check-scope.sh"
+          "$RUNNER_TEMP/bicep" restore "$lab/infra/main.bicep"
+          BICEP="$RUNNER_TEMP/bicep" python3 -B "$lab/tests/check-template-shape.py"
+
+      - name: Verify the isolated P3 SQL diagnostic stages
+        shell: bash
+        run: |
+          infra=labs/p3/edi-ha/sql-observer/diagnostic/infra
+          shellcheck "$infra/check-scope.sh"
+          "$RUNNER_TEMP/bicep" restore "$infra/main.bicep"
+          "$RUNNER_TEMP/bicep" lint --no-restore "$infra/main.bicep"
+          BICEP="$RUNNER_TEMP/bicep" python3 -B "$infra/test_profile.py"
+
+  p3-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Verify synthetic P3 audit, recovery, and release evidence
+        shell: bash
+        run: |
+          python3 -I -B labs/p3/audit/verify_audit.py \
+            labs/p3/audit/fixtures/manifest.json labs/p3/audit/fixtures/evidence.json
+          python3 -B -m unittest discover -s labs/p3/audit
+          python3 -B -m unittest discover -s labs/p3/audit/export
+          python3 -B -m unittest discover -s labs/p3/audit/export/checkpoint
+          python3 -B -m unittest discover -s labs/p3/audit-worm/scripts
+          python3 -B -m unittest discover -s labs/p3/audit-worm-horizondb/export
+          python3 -B -m unittest discover -s labs/p3/audit-worm-horizondb/sql
+          python3 -B -m unittest discover -s labs/p3/audit-blob-integration/tests -p test_fixture_bundle.py
+          python3 -B -m unittest discover -s labs/p3/audit-ddl/tests
+          python3 -B labs/p3/edi-ha/sql-observer/managed/test_binding.py
+          python3 -B labs/p3/edi-ha/sql-observer/diagnostic/guest/test_guest.py
+          python3 -B labs/p3/edi-ha/sql-observer/diagnostic/test_install.py
+          python3 -B labs/p3/edi-ha/sql-observer/diagnostic/test_read_receipt.py
+          python3 -B labs/p3/edi-ha/sql-observer/diagnostic/test_verify_azure_readback.py
+          python3 -B labs/p3/edi-ha/sql-observer/diagnostic/test_closed_boot.py
+          python3 -B -m unittest discover -s labs/p3/recovery
+          python3 -B -m unittest discover -s labs/p3/release
+          python3 -B -m unittest discover -s labs/p3/secret-rotation/tests
+          python3 -B -m unittest discover -s labs/p3/ha-pitr/tests -p test_guest.py
+          python3 -B -m unittest discover -s labs/p3/pitr-restore/tests
+
+      - name: Verify the P3 EDI suite with pinned Ubuntu SDK wheels
+        shell: bash
+        run: |
+          lab=labs/p3/edi-ha
+          shellcheck "$lab/prepare-sdk.sh"
+          age_archive="$RUNNER_TEMP/age-v1.3.2-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+            --proto '=https' --proto-redir '=https' --output "$age_archive" \
+            https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$age_archive" |
+            sha256sum --check --strict
+          mkdir -m 700 "$RUNNER_TEMP/p3-tools"
+          tar -xzf "$age_archive" -C "$RUNNER_TEMP/p3-tools" -- age/age age/age-keygen
+          export EDI_P3_TEST_AGE_TOOLS="$RUNNER_TEMP/p3-tools/age"
+          python3.12 -m venv "$RUNNER_TEMP/p3-edi-sdk"
+          python="$RUNNER_TEMP/p3-edi-sdk/bin/python"
+          "$python" -I -m pip --isolated --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --no-input --no-cache-dir \
+            --only-binary=:all: --require-hashes --retries 1 --timeout 20 \
+            -r "$lab/requirements-noble-amd64.lock"
+          "$python" -I -m pip --isolated --disable-pip-version-check check
+          "$python" -B - "$lab" <<'PY'
+          import sys
+          import unittest
+
+          tests = unittest.defaultTestLoader.discover(sys.argv[1])
+          result = unittest.TextTestRunner().run(tests)
+          for test, reason in result.skipped:
+              print(f"Required P3 test skipped: {test}: {reason}", file=sys.stderr)
+          sys.exit(not result.wasSuccessful() or bool(result.skipped))
+          PY
+
+      - name: Verify the Service Bus credential contract without Azure
+        shell: bash
+        run: |
+          bridge=adapters/servicebus
+          python3 -m venv "$RUNNER_TEMP/servicebus-sdk"
+          python="$RUNNER_TEMP/servicebus-sdk/bin/python"
+          "$python" -m pip --isolated install --disable-pip-version-check \
+            --only-binary=:all: --retries 1 --timeout 20 -r "$bridge/requirements.txt"
+          "$python" -I -B -c 'import azure.servicebus.aio._async_utils, azure.identity.aio'
+          "$python" -B -m unittest discover -s "$bridge"
+          "$python" -B -m unittest discover -s labs/p3/audit -p test_servicebus_notices.py
+
+  rust-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Verify the default Rust pipeline and P3 diagnostics
+        shell: bash
+        run: |
+          cargo test --locked
+          cargo test --locked --all-features
+
+      - name: Build pinned PostgreSQL 17 fixture tools
+        shell: bash
+        run: |
+          pg_root="$RUNNER_TEMP/p3-pg17"
+          (
+            source_dir=$(mktemp -d "$RUNNER_TEMP/p3-pg-source.XXXXXXXX")
+            cd "$source_dir"
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+              --proto '=https' --proto-redir '=https' --output postgresql-17.12.tar.bz2 \
+              https://ftp.postgresql.org/pub/source/v17.12/postgresql-17.12.tar.bz2
+            printf '%s  %s\n' 9cf136a703d8ee2f83465c43be4e9e8e7930c82b0bfba13be7e2537be769ac55 \
+              postgresql-17.12.tar.bz2 > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            tar -xjf postgresql-17.12.tar.bz2
+            cd postgresql-17.12
+            ./configure --prefix="$pg_root" --without-icu --without-readline --without-zlib > configure.log ||
+              { tail -n 40 configure.log >&2; exit 1; }
+            make --silent -j2 -C src install
+          )
+
+      - name: Verify PostgreSQL tenancy and the P3 recovery rehearsal
+        shell: bash
+        run: |
+          export PG_BIN="$RUNNER_TEMP/p3-pg17/bin"
+          export PATH="$PG_BIN:$PATH"
+          python3 -EsB -m unittest discover -s deployments/database-per-tenant/tests
+          bash scripts/test-edi-local.sh --tenancy-contract
+          bash scripts/test-edi-local.sh --p3-recovery
+          python3 -EsB -m unittest discover -s labs/p3/audit-ddl/tests
+
+      - name: Verify the audit Blob SDK request contract without Azure
+        shell: bash
+        run: |
+          audit=labs/p3/audit/export
+          python3 -m venv "$RUNNER_TEMP/p3-audit-sdk"
+          python="$RUNNER_TEMP/p3-audit-sdk/bin/python"
+          "$python" -m pip --isolated install --disable-pip-version-check \
+            --only-binary=:all: --retries 1 --timeout 20 -r "$audit/requirements-blob.txt"
+          "$python" -I -B -c 'import azure.identity, azure.storage.blob, requests, urllib3'
+          "$python" -B -m unittest discover -s "$audit" -p test_blob_sdk.py
+          "$python" -B -m unittest discover -s labs/p3/audit -p 'test_blob_*.py'
+
+      - name: Verify the P3 audit ledger through the private Blob SDK and synthetic ACK
+        shell: bash
+        run: |
+          export PG_BIN="$RUNNER_TEMP/p3-pg17/bin"
+          export PATH="$PG_BIN:$PATH"
+          export P3_NOTICE_BLOB_PYTHON="$RUNNER_TEMP/p3-audit-sdk/bin/python"
+          socket_dir=$(mktemp -d /tmp/edi-audit.XXXXXXXX)
+          trap 'rmdir -- "$socket_dir"' EXIT
+          PG_LAB_SOCKET_DIR="$socket_dir" bash labs/p3/audit/export/db/test-export-ledger.sh
+          "$P3_NOTICE_BLOB_PYTHON" -B -m unittest discover -s labs/p3/audit/export -p test_ack_blob_transport.py
+          "$P3_NOTICE_BLOB_PYTHON" -B -m unittest discover -s labs/p3/audit/export/checkpoint -p test_delivery_acks_sql.py

@@ -1,0 +1,9 @@
+/.azure/*
+!/.azure/.gitignore
+!/.azure/deployment-plan.md
+/deployments/**/.azure/
+/labs/**/.azure/
+.DS_Store
+__pycache__/
+*.py[cod]
+/target/

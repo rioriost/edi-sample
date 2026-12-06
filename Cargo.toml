@@ -1,0 +1,95 @@
+[package]
+name = "edi-local"
+version = "1.0.0"
+edition = "2024"
+description = "High-assurance multi-tenant B2B EDI reference framework (Rust, PostgreSQL 17 / Azure HorizonDB, Lean 4, TLA+)"
+license = "MIT"
+publish = false
+
+[features]
+azure-blob = [
+    "dep:async-trait",
+    "dep:azure_core",
+    "dep:azure_identity",
+    "dep:azure_storage_blob",
+    "dep:futures-util",
+    "dep:reqwest",
+    "dep:tracing",
+    "tokio/time",
+]
+horizondb = [
+    "dep:async-trait",
+    "dep:azure_core",
+    "dep:azure_identity",
+    "dep:futures-util",
+    "dep:libc",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:tokio-postgres-rustls",
+    "dep:tracing",
+    "tokio/io-util",
+    "tokio/net",
+    "tokio/time",
+]
+p3-edi-ha-diagnostics = ["horizondb", "azure-blob"]
+p3-pitr-fixture = ["horizondb"]
+p3-sql-observer = ["horizondb"]
+partner-https = ["dep:libc", "dep:reqwest", "tokio/time"]
+service-bus = ["tokio/io-util", "tokio/process", "tokio/time"]
+
+[[bin]]
+name = "edi-p2-broker"
+path = "src/bin/edi-p2-broker.rs"
+required-features = ["service-bus"]
+
+[[bin]]
+name = "edi-p2-apply"
+path = "src/bin/edi-p2-apply.rs"
+required-features = ["horizondb", "azure-blob"]
+
+[[bin]]
+name = "edi-p2-dispatch"
+path = "src/bin/edi-p2-dispatch.rs"
+required-features = ["partner-https"]
+
+[[bin]]
+name = "edi-p3-sql-observer"
+path = "src/bin/edi-p3-sql-observer.rs"
+required-features = ["p3-sql-observer"]
+
+[[example]]
+name = "p3-audit-worm-orders"
+path = "labs/p3/audit-worm-horizondb/rust/orders.rs"
+required-features = ["horizondb"]
+
+[[example]]
+name = "p3-pitr-fixture"
+path = "exercises/p3-pitr/main.rs"
+required-features = ["p3-pitr-fixture"]
+
+[dependencies]
+async-trait = { version = "0.1", optional = true }
+axum = "0.8"
+axum-server = { version = "0.8", features = ["tls-rustls"] }
+azure_core = { version = "1.1", default-features = false, features = ["reqwest", "tokio"], optional = true }
+azure_identity = { version = "1.0", default-features = false, features = ["tokio"], optional = true }
+azure_storage_blob = { version = "1.1", default-features = false, features = ["tokio"], optional = true }
+futures-util = { version = "0.3", default-features = false, optional = true }
+http-body-util = "0.1"
+libc = { version = "0.2", optional = true }
+postgres = "0.19"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, optional = true }
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

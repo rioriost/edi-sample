@@ -1,0 +1,20 @@
+[Unit]
+Description=Probe the approved P3 HorizonDB publisher from the observer host
+
+[Service]
+Type=oneshot
+User=edi-notice-observer
+EnvironmentFile=/etc/edi-audit-notices/sql-watchdog.env
+ExecStart=/usr/bin/python3 -EsB /opt/edi-audit-notices/labs/p3/audit/notice_external_watchdog.py --sql-publish /var/lib/edi-notice-observer/approved.json ${EDI_NOTICE_WATCHDOG_SHA256}
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=10s
+TimeoutStopSec=2s
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET

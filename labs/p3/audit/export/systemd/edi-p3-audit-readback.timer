@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule P3 independent closed audit prefix readback
+
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=5min
+AccuracySec=1s
+Unit=edi-p3-audit-readback.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=Schedule P3 HorizonDB notice publisher liveness checking
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=5s
+AccuracySec=1s

@@ -1,0 +1,29 @@
+[Unit]
+Description=Run the approved read-only HorizonDB capability diagnostic once
+Wants=network-online.target
+After=network-online.target
+Before=serial-getty@ttyS0.service
+ConditionPathExists=!/var/lib/edi-sql-diagnostic/attempted
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/edi/sql-diagnostic/launch.env
+StateDirectory=edi-sql-diagnostic
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+LimitCORE=0
+TimeoutStartSec=35s
+ExecCondition=/usr/bin/python3 -IB /opt/edi/sql-diagnostic/guest.py --check-boot-window --scope /opt/edi/sql-diagnostic/scope.json --scope-sha256 ${SCOPE_SHA256} --ca /opt/edi/sql-diagnostic/ca.pem --ca-sha256 ${CA_SHA256} --sql /opt/edi/sql-diagnostic/capability.sql --sql-sha256 ${SQL_SHA256} --boot-challenge ${RESULT_CHALLENGE}
+ExecStartPre=/usr/bin/mkdir /var/lib/edi-sql-diagnostic/attempted
+ExecStart=/usr/bin/python3 -IB /opt/edi/sql-diagnostic/guest.py --scope /opt/edi/sql-diagnostic/scope.json --scope-sha256 ${SCOPE_SHA256} --ca /opt/edi/sql-diagnostic/ca.pem --ca-sha256 ${CA_SHA256} --sql /opt/edi/sql-diagnostic/capability.sql --sql-sha256 ${SQL_SHA256} --boot-challenge ${RESULT_CHALLENGE}
+StandardInput=null
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/ttyS0
+
+[Install]
+WantedBy=multi-user.target

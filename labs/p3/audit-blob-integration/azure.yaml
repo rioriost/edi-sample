@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/azure-dev-cli_1.40.0/schemas/v1.0/azure.yaml.json
+# Infrastructure only: temporary local PostgreSQL 17 on the runner, not HorizonDB.
+# The writer and reader share one VM; they do not provide process isolation.
+# The install-only HTTPS input is false in infra/main.parameters.json.
+name: edi-horizondb-p3-audit-export
+infra:
+  provider: bicep
+  path: infra

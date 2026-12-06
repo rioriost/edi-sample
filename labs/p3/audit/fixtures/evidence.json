@@ -1,0 +1,72 @@
+[
+  {
+    "sequence": 1,
+    "actor_id": "2501d6a6-8418-40db-92e9-3e65b68ac5d2",
+    "tenant_id": "a1a26991-b239-4e66-952f-eba21def239d",
+    "trace_id": "e6362abe-a8dc-48ec-b83c-08f0f22e5aa9",
+    "message_id": "d7ad13ec-3cfd-44a2-8bc1-59257db812bc",
+    "message_sha256": "ff68e01eb945d1d28b18494542860c7c733cae715b94827b127f4e737d2eb2ff",
+    "old_state": "LEASED",
+    "new_state": "APPLIED",
+    "mapping_version_id": "70ef742b-e542-4671-841e-af1a4565a6ab",
+    "certificate_version_id": "d91f0a6e-193e-4ec3-ab18-ce516b7f4297",
+    "ack_id": null,
+    "approval_id": null
+  },
+  {
+    "sequence": 2,
+    "actor_id": "2501d6a6-8418-40db-92e9-3e65b68ac5d2",
+    "tenant_id": "deba21ec-e6f8-426f-922b-09424dbe2fc8",
+    "trace_id": "142e841f-a7e2-41c5-869f-51c752c9731d",
+    "message_id": "aa08cb54-abff-4c2d-9c51-e27943d4e652",
+    "message_sha256": "6bad5e92ad38ed07563fba1f1664dd8bd196ef264a4be3d5993520cb1ec28cf6",
+    "old_state": "LEASED",
+    "new_state": "APPLIED",
+    "mapping_version_id": "38199bac-67ec-44ea-b3ac-265b9f13d901",
+    "certificate_version_id": "52551956-b2f5-49a1-bb41-e96f62a54f3f",
+    "ack_id": null,
+    "approval_id": null
+  },
+  {
+    "sequence": 3,
+    "actor_id": "0acaa919-4c40-4ace-b305-58a7e9587129",
+    "tenant_id": "a1a26991-b239-4e66-952f-eba21def239d",
+    "trace_id": "e6362abe-a8dc-48ec-b83c-08f0f22e5aa9",
+    "message_id": "d7ad13ec-3cfd-44a2-8bc1-59257db812bc",
+    "message_sha256": "ff68e01eb945d1d28b18494542860c7c733cae715b94827b127f4e737d2eb2ff",
+    "old_state": "SENDING",
+    "new_state": "TRANSPORT_CONFIRMED",
+    "mapping_version_id": "70ef742b-e542-4671-841e-af1a4565a6ab",
+    "certificate_version_id": "d91f0a6e-193e-4ec3-ab18-ce516b7f4297",
+    "ack_id": "4987d39f-ae07-42ef-94a9-131cbdb283a4",
+    "approval_id": null
+  },
+  {
+    "sequence": 4,
+    "actor_id": "0acaa919-4c40-4ace-b305-58a7e9587129",
+    "tenant_id": "deba21ec-e6f8-426f-922b-09424dbe2fc8",
+    "trace_id": "142e841f-a7e2-41c5-869f-51c752c9731d",
+    "message_id": "aa08cb54-abff-4c2d-9c51-e27943d4e652",
+    "message_sha256": "6bad5e92ad38ed07563fba1f1664dd8bd196ef264a4be3d5993520cb1ec28cf6",
+    "old_state": "SENDING",
+    "new_state": "UNKNOWN",
+    "mapping_version_id": "38199bac-67ec-44ea-b3ac-265b9f13d901",
+    "certificate_version_id": "52551956-b2f5-49a1-bb41-e96f62a54f3f",
+    "ack_id": null,
+    "approval_id": null
+  },
+  {
+    "sequence": 5,
+    "actor_id": "1a3832d2-c409-4414-89c3-920b516f712c",
+    "tenant_id": "deba21ec-e6f8-426f-922b-09424dbe2fc8",
+    "trace_id": "142e841f-a7e2-41c5-869f-51c752c9731d",
+    "message_id": "aa08cb54-abff-4c2d-9c51-e27943d4e652",
+    "message_sha256": "6bad5e92ad38ed07563fba1f1664dd8bd196ef264a4be3d5993520cb1ec28cf6",
+    "old_state": "UNKNOWN",
+    "new_state": "TRANSPORT_CONFIRMED",
+    "mapping_version_id": "38199bac-67ec-44ea-b3ac-265b9f13d901",
+    "certificate_version_id": "52551956-b2f5-49a1-bb41-e96f62a54f3f",
+    "ack_id": "cad51313-0cf2-4c4c-b084-de29f000d400",
+    "approval_id": "5278531f-d3f8-479f-8f45-ab23ff8e6eb2"
+  }
+]

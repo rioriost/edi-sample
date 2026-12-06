@@ -1,0 +1,19 @@
+[Unit]
+Description=Check P3 HorizonDB notice publisher liveness
+
+[Service]
+Type=oneshot
+User=edi-notice-publish
+EnvironmentFile=/etc/edi-audit-notices/sql-publish.env
+ExecStart=/usr/bin/python3 -EsB /opt/edi-audit-notices/labs/p3/audit/sql_queue_notices.py publisher-health ${EDI_NOTICE_SOURCE_DIR} ${EDI_NOTICE_JOURNAL_DIR} ${EDI_NOTICE_QUEUE_ID} 60
+TimeoutStartSec=5s
+TimeoutStopSec=5s
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX

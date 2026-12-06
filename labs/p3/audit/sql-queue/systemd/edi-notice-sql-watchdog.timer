@@ -1,0 +1,7 @@
+[Unit]
+Description=Schedule the P3 HorizonDB publisher probe on the observer host
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=10s
+AccuracySec=1s

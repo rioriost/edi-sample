@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule P3 private Blob notice heartbeat checking (%i)
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

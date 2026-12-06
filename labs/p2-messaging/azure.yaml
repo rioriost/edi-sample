@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/azure-dev-cli_1.40.0/schemas/v1.0/azure.yaml.json
+name: edi-horizondb-p2-messaging
+infra:
+  provider: bicep
+  path: infra

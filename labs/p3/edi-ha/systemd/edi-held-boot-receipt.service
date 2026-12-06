@@ -1,0 +1,28 @@
+[Unit]
+Description=Emit local evidence of the held EDI host's guard boot ordering
+Requires=edi-held-imds.service systemd-networkd.service
+After=edi-held-imds.service systemd-networkd.service
+Before=serial-getty@ttyS0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+Group=root
+EnvironmentFile=/opt/edi/held-host/boot-receipt.env
+ExecStart=/usr/bin/python3 -IB /opt/edi/held-host/held_boot_receipt.py --challenge ${CLOSURE_CHALLENGE}
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+UMask=0077
+TimeoutStartSec=30s
+StandardInput=null
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/ttyS0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule P3 private Blob notice polling (%i)
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

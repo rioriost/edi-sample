@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environmentName": { "value": "${AZURE_ENV_NAME}" },
+    "location": { "value": "${AZURE_LOCATION}" },
+    "deploymentStage": { "value": "${AZURE_P3_NOTICE_STAGE}" },
+    "labOwner": { "value": "${AZURE_P3_NOTICE_OWNER}" },
+    "expiresAt": { "value": "${AZURE_P3_NOTICE_EXPIRES_AT}" },
+    "networkDefaultAction": { "value": "${AZURE_P3_NOTICE_NETWORK_DEFAULT_ACTION}" },
+    "pinnedNamespaceId": { "value": "${AZURE_P3_NOTICE_PINNED_NAMESPACE_ID=}" },
+    "senderPrincipalId": { "value": "${AZURE_P3_NOTICE_SENDER_PRINCIPAL_ID=}" },
+    "receiverPrincipalId": { "value": "${AZURE_P3_NOTICE_RECEIVER_PRINCIPAL_ID=}" }
+  }
+}

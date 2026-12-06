@@ -1,0 +1,37 @@
+{
+  "controls": {
+    "current_tracer": "nop\n",
+    "set_event": "sched:sched_process_fork\ncgroup:cgroup_rmdir\ncgroup:cgroup_mkdir\n",
+    "timestamp_mode": "[delta] absolute\n",
+    "trace_clock": "local global counter uptime perf mono mono_raw [boot] tai x86-tsc\n",
+    "tracing_cpumask": "3\n",
+    "tracing_on": "0\n"
+  },
+  "event_formats": {
+    "cgroup_mkdir": "name: cgroup_mkdir\nID: 501\nformat:\n\tfield:unsigned short common_type;\toffset:0;\tsize:2;\tsigned:0;\n\tfield:unsigned char common_flags;\toffset:2;\tsize:1;\tsigned:0;\n\tfield:unsigned char common_preempt_count;\toffset:3;\tsize:1;\tsigned:0;\n\tfield:int common_pid;\toffset:4;\tsize:4;\tsigned:1;\n\n\tfield:int root;\toffset:8;\tsize:4;\tsigned:1;\n\tfield:int level;\toffset:12;\tsize:4;\tsigned:1;\n\tfield:u64 id;\toffset:16;\tsize:8;\tsigned:0;\n\tfield:__data_loc char[] path;\toffset:24;\tsize:4;\tsigned:0;\n\nprint fmt: \"root=%d id=%llu level=%d path=%s\", REC->root, REC->id, REC->level, __get_str(path)\n",
+    "cgroup_rmdir": "name: cgroup_rmdir\nID: 500\nformat:\n\tfield:unsigned short common_type;\toffset:0;\tsize:2;\tsigned:0;\n\tfield:unsigned char common_flags;\toffset:2;\tsize:1;\tsigned:0;\n\tfield:unsigned char common_preempt_count;\toffset:3;\tsize:1;\tsigned:0;\n\tfield:int common_pid;\toffset:4;\tsize:4;\tsigned:1;\n\n\tfield:int root;\toffset:8;\tsize:4;\tsigned:1;\n\tfield:int level;\toffset:12;\tsize:4;\tsigned:1;\n\tfield:u64 id;\toffset:16;\tsize:8;\tsigned:0;\n\tfield:__data_loc char[] path;\toffset:24;\tsize:4;\tsigned:0;\n\nprint fmt: \"root=%d id=%llu level=%d path=%s\", REC->root, REC->id, REC->level, __get_str(path)\n",
+    "sched_process_fork": "name: sched_process_fork\nID: 304\nformat:\n\tfield:unsigned short common_type;\toffset:0;\tsize:2;\tsigned:0;\n\tfield:unsigned char common_flags;\toffset:2;\tsize:1;\tsigned:0;\n\tfield:unsigned char common_preempt_count;\toffset:3;\tsize:1;\tsigned:0;\n\tfield:int common_pid;\toffset:4;\tsize:4;\tsigned:1;\n\n\tfield:__data_loc char[] parent_comm;\toffset:8;\tsize:4;\tsigned:0;\n\tfield:pid_t parent_pid;\toffset:12;\tsize:4;\tsigned:1;\n\tfield:__data_loc char[] child_comm;\toffset:16;\tsize:4;\tsigned:0;\n\tfield:pid_t child_pid;\toffset:20;\tsize:4;\tsigned:1;\n\nprint fmt: \"comm=%s pid=%d child_comm=%s child_pid=%d\", __get_str(parent_comm), REC->parent_pid, __get_str(child_comm), REC->child_pid\n"
+  },
+  "header_event": "# compressed entry header\n\ttype_len    :    5 bits\n\ttime_delta  :   27 bits\n\tarray       :   32 bits\n\n\tpadding     : type == 29\n\ttime_extend : type == 30\n\ttime_stamp : type == 31\n\tdata max type_len  == 28\n",
+  "header_page": "\tfield: u64 timestamp;\toffset:0;\tsize:8;\tsigned:0;\n\tfield: local_t commit;\toffset:8;\tsize:8;\tsigned:1;\n\tfield: int overwrite;\toffset:8;\tsize:1;\tsigned:1;\n\tfield: char data;\toffset:16;\tsize:4080;\tsigned:0;\n",
+  "kernel": "7.0.0-1020-azure",
+  "machine": "x86_64",
+  "online_cpus": "0-1\n",
+  "pages": {
+    "0": [
+      "6192eeab0d000000f40000000000000011000000f50101017b04000000000000010000000a110000000000001c0023002f6564692d6162692d70332d72756e74696d652d323032363131323974303531347a000000000000a99fe500300100007b040000180006007b0400001e0006007c0400006564692d61006564692d6100ae718102300100007b04000018000f007b04000027000f007d0400006564692d70726f62652d6c6f6e67006564692d70726f62652d6c6f6e67000000513bdf01f40101017b04000000000000010000000a110000000000001c0023002f6564692d6162692d70332d72756e74696d652d323032363131323974303531347a000000000000"
+    ]
+  },
+  "per_cpu_stats": {
+    "0": "entries: 4\noverrun: 0\ncommit overrun: 0\nbytes: 244\noldest event ts:    58.719114\nnow ts:    58.722129\ndropped events: 0\nread events: 0\n",
+    "1": "entries: 0\noverrun: 0\ncommit overrun: 0\nbytes: 0\noldest event ts:     0.000000\nnow ts:    58.722164\ndropped events: 0\nread events: 0\n"
+  },
+  "producer": {
+    "cgroup_id": 4362,
+    "children": [1148, 1149],
+    "cpu": 0,
+    "pid": 1147
+  },
+  "run_id": "p3-runtime-20261129t0514z",
+  "schema": 1
+}
