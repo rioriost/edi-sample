@@ -1,0 +1,31 @@
+[package]
+name = "edi-local-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.edi-local]
+path = ".."
+
+[[bin]]
+name = "edifact_orders"
+path = "fuzz_targets/edifact_orders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "x12_850"
+path = "fuzz_targets/x12_850.rs"
+test = false
+doc = false
+bench = false

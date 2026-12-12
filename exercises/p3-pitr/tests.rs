@@ -54,26 +54,12 @@ fn cli_separates_the_source_writer_from_the_read_only_restore() {
         Some("target-write"),
     );
     assert!(
-        RecoveryCommand::parse(&[
-            "fence-source",
-            SOURCE,
-            SOURCE_IP,
-            CLIENT,
-            RUN,
-            "/work",
-        ])
-        .is_some()
+        RecoveryCommand::parse(&["fence-source", SOURCE, SOURCE_IP, CLIENT, RUN, "/work",])
+            .is_some()
     );
     assert!(
-        RecoveryCommand::parse(&[
-            "fence-source",
-            RESTORE,
-            RESTORE_IP,
-            CLIENT,
-            RUN,
-            "/work",
-        ])
-        .is_none()
+        RecoveryCommand::parse(&["fence-source", RESTORE, RESTORE_IP, CLIENT, RUN, "/work",])
+            .is_none()
     );
     assert!(
         RecoveryCommand::parse(&[

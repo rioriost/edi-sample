@@ -117,6 +117,10 @@ pub fn compute_mic_sha256(raw_wire_bytes: &[u8]) -> String {
 
 /// Verifies the AS2 envelope against the partner agreement over exact wire bytes before parsing.
 /// Never trusts `unauthenticated_tenant_hint`; resolves `Tenant` solely from the authenticated agreement.
+#[allow(
+    clippy::result_large_err,
+    reason = "AS2 verification returns optional signed MDN disposition alongside P4Error"
+)]
 pub fn verify_as2_and_parse_edifact(
     agreements: &BTreeMap<String, PartnerAgreement>,
     req: &As2InboundRequest<'_>,
@@ -126,6 +130,10 @@ pub fn verify_as2_and_parse_edifact(
 
 /// Verifies the AS2 envelope against the partner agreement over exact wire bytes and parses an
 /// ANSI ASC X12 `850` Purchase Order interchange into a canonical `domain::Order`.
+#[allow(
+    clippy::result_large_err,
+    reason = "AS2 verification returns optional signed MDN disposition alongside P4Error"
+)]
 pub fn verify_as2_and_parse_x12_850(
     agreements: &BTreeMap<String, PartnerAgreement>,
     req: &As2InboundRequest<'_>,
@@ -135,6 +143,10 @@ pub fn verify_as2_and_parse_x12_850(
 
 /// Verifies the AS2 envelope over exact wire bytes and auto-detects UN/EDIFACT (`UNB+`) or
 /// ANSI ASC X12 (`ISA*`) purchase order interchanges, normalizing either into `domain::Order`.
+#[allow(
+    clippy::result_large_err,
+    reason = "AS2 verification returns optional signed MDN disposition alongside P4Error"
+)]
 pub fn verify_as2_and_parse_order(
     agreements: &BTreeMap<String, PartnerAgreement>,
     req: &As2InboundRequest<'_>,
@@ -154,6 +166,10 @@ pub fn verify_as2_and_parse_order(
     })
 }
 
+#[allow(
+    clippy::result_large_err,
+    reason = "AS2 verification returns optional signed MDN disposition alongside P4Error"
+)]
 fn verify_as2_with_parser<F>(
     agreements: &BTreeMap<String, PartnerAgreement>,
     req: &As2InboundRequest<'_>,
@@ -237,6 +253,31 @@ where
 /// Expected segments (separated by `'` with optional ASCII whitespace/newlines between segments):
 /// - `UNB+UNOA:3+<sender>+<recipient>+<date>:<time>+<interchange_ref>'`
 /// - `UNH+<message_key>+ORDERS:D:96A:UN'`
+fn validate_order_for_format(
+    order: &Order,
+    invalid: fn(&'static str) -> P4Error,
+) -> Result<(), P4Error> {
+    if !domain::valid_key(&order.message_key) || !domain::valid_key(&order.order_id) {
+        return Err(invalid("message_key and order_id must satisfy valid_key"));
+    }
+    if order.quantity <= 0 {
+        return Err(invalid("quantity must be > 0"));
+    }
+    if order.unit_price_minor < 0 {
+        return Err(invalid("unit_price_minor must be >= 0"));
+    }
+    if order.currency.len() != 3 || !order.currency.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Err(invalid("currency must be 3 uppercase ASCII letters"));
+    }
+    let expected_total = i64::from(order.quantity)
+        .checked_mul(order.unit_price_minor)
+        .ok_or_else(|| invalid("total overflow"))?;
+    if order.total_minor != expected_total {
+        return Err(invalid("total_minor != quantity * unit_price_minor"));
+    }
+    Ok(())
+}
+
 /// - `BGM+220+<order_id>+9'`
 /// - `CUX+2:<currency>:9'`
 /// - `QTY+21:<quantity>'`
@@ -249,16 +290,24 @@ pub fn parse_edifact_orders(raw_bytes: &[u8]) -> Result<Order, P4Error> {
     }
     let text = std::str::from_utf8(raw_bytes)
         .map_err(|_| P4Error::InvalidEdifact("non-UTF8 bytes in interchange"))?;
+    let trimmed_interchange = text.trim_matches([' ', '\r', '\n', '\t']);
+    if trimmed_interchange.is_empty() {
+        return Err(P4Error::InvalidEdifact("empty EDIFACT interchange"));
+    }
+    let Some(without_final_terminator) = trimmed_interchange.strip_suffix('\'') else {
+        return Err(P4Error::InvalidEdifact("missing segment terminator"));
+    };
 
     let mut segments = Vec::new();
-    for part in text.split('\'') {
-        let trimmed = part.trim_matches(|c: char| c == '\r' || c == '\n' || c == ' ');
-        if !trimmed.is_empty() {
-            if segments.len() >= 32 {
-                return Err(P4Error::InvalidEdifact("segment count exceeds limit"));
-            }
-            segments.push(trimmed);
+    for part in without_final_terminator.split('\'') {
+        let seg = part.trim_start_matches([' ', '\r', '\n', '\t']);
+        if seg.is_empty() {
+            return Err(P4Error::InvalidEdifact("empty segment in interchange"));
         }
+        if segments.len() >= 32 {
+            return Err(P4Error::InvalidEdifact("segment count exceeds limit"));
+        }
+        segments.push(seg);
     }
     if segments.len() != 8 {
         return Err(P4Error::InvalidEdifact(
@@ -267,8 +316,24 @@ pub fn parse_edifact_orders(raw_bytes: &[u8]) -> Result<Order, P4Error> {
     }
 
     let unb: Vec<&str> = segments[0].split('+').collect();
-    if unb.len() != 6 || unb[0] != "UNB" || !domain::valid_key(unb[5]) {
+    if unb.len() != 6
+        || unb[0] != "UNB"
+        || unb[1] != "UNOA:3"
+        || !domain::valid_key(unb[2])
+        || !domain::valid_key(unb[3])
+        || !domain::valid_key(unb[5])
+    {
         return Err(P4Error::InvalidEdifact("invalid UNB header"));
+    }
+    let Some((unb_date, unb_time)) = unb[4].split_once(':') else {
+        return Err(P4Error::InvalidEdifact("invalid UNB timestamp"));
+    };
+    if unb_date.is_empty()
+        || unb_time.is_empty()
+        || !unb_date.bytes().all(|b| b.is_ascii_digit())
+        || !unb_time.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(P4Error::InvalidEdifact("invalid UNB timestamp digits"));
     }
     let interchange_ref = unb[5];
 
@@ -333,6 +398,16 @@ pub fn format_edifact_orders(
     order: &Order,
     pad_to_bytes: Option<usize>,
 ) -> Result<Vec<u8>, P4Error> {
+    if !domain::valid_key(sender)
+        || !domain::valid_key(recipient)
+        || !domain::valid_key(interchange_ref)
+    {
+        return Err(P4Error::InvalidEdifact(
+            "sender, recipient, and interchange_ref must satisfy valid_key",
+        ));
+    }
+    validate_order_for_format(order, P4Error::InvalidEdifact)?;
+
     let body = format!(
         "UNB+UNOA:3+{sender}+{recipient}+261206:1200+{interchange_ref}'\n\
          UNH+{}+ORDERS:D:96A:UN'\n\
@@ -342,16 +417,24 @@ pub fn format_edifact_orders(
          PRI+AAA:{}'\n\
          UNT+6+{}'\n\
          UNZ+1+{interchange_ref}'",
-        order.message_key, order.order_id, order.currency, order.quantity, order.unit_price_minor, order.message_key
+        order.message_key,
+        order.order_id,
+        order.currency,
+        order.quantity,
+        order.unit_price_minor,
+        order.message_key
     );
     let mut bytes = body.into_bytes();
     if let Some(target_len) = pad_to_bytes {
         if target_len > MAX_ENVELOPE_BYTES {
             return Err(P4Error::EnvelopeTooLarge);
         }
-        if bytes.len() < target_len {
-            bytes.resize(target_len, b' ');
+        if target_len < bytes.len() {
+            return Err(P4Error::InvalidEdifact(
+                "pad_to_bytes smaller than encoded payload",
+            ));
         }
+        bytes.resize(target_len, b' ');
     }
     if bytes.len() > MAX_ENVELOPE_BYTES {
         return Err(P4Error::EnvelopeTooLarge);
@@ -379,16 +462,24 @@ pub fn parse_x12_850(raw_bytes: &[u8]) -> Result<Order, P4Error> {
     }
     let text = std::str::from_utf8(raw_bytes)
         .map_err(|_| P4Error::InvalidX12("non-UTF8 bytes in X12 interchange"))?;
+    let trimmed_interchange = text.trim_matches([' ', '\r', '\n', '\t']);
+    if trimmed_interchange.is_empty() {
+        return Err(P4Error::InvalidX12("empty X12 interchange"));
+    }
+    let Some(without_final_terminator) = trimmed_interchange.strip_suffix('~') else {
+        return Err(P4Error::InvalidX12("missing segment terminator"));
+    };
 
     let mut segments = Vec::new();
-    for part in text.split('~') {
-        let trimmed = part.trim_matches(|c: char| c == '\r' || c == '\n' || c == ' ');
-        if !trimmed.is_empty() {
-            if segments.len() >= 32 {
-                return Err(P4Error::InvalidX12("segment count exceeds limit"));
-            }
-            segments.push(trimmed);
+    for part in without_final_terminator.split('~') {
+        let seg = part.trim_start_matches([' ', '\r', '\n', '\t']);
+        if seg.is_empty() {
+            return Err(P4Error::InvalidX12("empty segment in X12 interchange"));
         }
+        if segments.len() >= 32 {
+            return Err(P4Error::InvalidX12("segment count exceeds limit"));
+        }
+        segments.push(seg);
     }
     if segments.len() != 10 {
         return Err(P4Error::InvalidX12(
@@ -397,13 +488,28 @@ pub fn parse_x12_850(raw_bytes: &[u8]) -> Result<Order, P4Error> {
     }
 
     let isa: Vec<&str> = segments[0].split('*').collect();
-    if isa.len() != 17 || isa[0] != "ISA" || !domain::valid_key(isa[13]) {
+    if isa.len() != 17
+        || isa[0] != "ISA"
+        || isa[5] != "ZZ"
+        || isa[7] != "ZZ"
+        || !domain::valid_key(isa[6].trim())
+        || !domain::valid_key(isa[8].trim())
+        || !domain::valid_key(isa[13])
+    {
         return Err(P4Error::InvalidX12("invalid ISA header"));
     }
+    let sender = isa[6].trim();
+    let recipient = isa[8].trim();
     let control_number = isa[13];
 
     let gs: Vec<&str> = segments[1].split('*').collect();
-    if gs.len() != 9 || gs[0] != "GS" || gs[1] != "PO" || gs[6] != control_number {
+    if gs.len() != 9
+        || gs[0] != "GS"
+        || gs[1] != "PO"
+        || gs[2] != sender
+        || gs[3] != recipient
+        || gs[6] != control_number
+    {
         return Err(P4Error::InvalidX12("invalid GS functional group header"));
     }
 
@@ -414,7 +520,14 @@ pub fn parse_x12_850(raw_bytes: &[u8]) -> Result<Order, P4Error> {
     let message_key = st[2];
 
     let beg: Vec<&str> = segments[3].split('*').collect();
-    if beg.len() != 6 || beg[0] != "BEG" || beg[1] != "00" || beg[2] != "SA" {
+    if beg.len() != 6
+        || beg[0] != "BEG"
+        || beg[1] != "00"
+        || beg[2] != "SA"
+        || !beg[4].is_empty()
+        || beg[5].is_empty()
+        || !beg[5].bytes().all(|b| b.is_ascii_digit())
+    {
         return Err(P4Error::InvalidX12("invalid BEG segment"));
     }
     let order_id = beg[3];
@@ -437,7 +550,9 @@ pub fn parse_x12_850(raw_bytes: &[u8]) -> Result<Order, P4Error> {
         .map_err(|_| P4Error::InvalidX12("invalid PO1 unit price minor integer"))?;
 
     if segments[6] != "CTT*1" {
-        return Err(P4Error::InvalidX12("invalid CTT transaction totals segment"));
+        return Err(P4Error::InvalidX12(
+            "invalid CTT transaction totals segment",
+        ));
     }
 
     let se: Vec<&str> = segments[7].split('*').collect();
@@ -475,6 +590,16 @@ pub fn format_x12_850(
     order: &Order,
     pad_to_bytes: Option<usize>,
 ) -> Result<Vec<u8>, P4Error> {
+    if !domain::valid_key(sender)
+        || !domain::valid_key(recipient)
+        || !domain::valid_key(control_number)
+    {
+        return Err(P4Error::InvalidX12(
+            "sender, recipient, and control_number must satisfy valid_key",
+        ));
+    }
+    validate_order_for_format(order, P4Error::InvalidX12)?;
+
     let body = format!(
         "ISA*00*          *00*          *ZZ*{sender}*ZZ*{recipient}*261206*1200*U*00401*{control_number}*0*P*>~\n\
          GS*PO*{sender}*{recipient}*20261206*1200*{control_number}*X*004010~\n\
@@ -498,9 +623,12 @@ pub fn format_x12_850(
         if target_len > MAX_ENVELOPE_BYTES {
             return Err(P4Error::EnvelopeTooLarge);
         }
-        if bytes.len() < target_len {
-            bytes.resize(target_len, b' ');
+        if target_len < bytes.len() {
+            return Err(P4Error::InvalidX12(
+                "pad_to_bytes smaller than encoded payload",
+            ));
         }
+        bytes.resize(target_len, b' ');
     }
     if bytes.len() > MAX_ENVELOPE_BYTES {
         return Err(P4Error::EnvelopeTooLarge);
@@ -583,7 +711,10 @@ impl MultiAxisDeliveryTracker {
     }
 
     pub fn mark_transport_uncertain(&mut self) {
-        if self.delivery_state == DeliveryAxisState::Sending {
+        if self.delivery_state == DeliveryAxisState::Sending
+            && self.functional_ack == FunctionalAckState::Awaiting
+            && self.business_ack == BusinessAckState::BusinessPending
+        {
             self.delivery_state = DeliveryAxisState::Unknown;
         }
     }
@@ -596,6 +727,12 @@ impl MultiAxisDeliveryTracker {
                         return Err(P4Error::AckConflict);
                     }
                     return Ok(());
+                }
+                if !accepted
+                    && (self.functional_ack != FunctionalAckState::Awaiting
+                        || self.business_ack != BusinessAckState::BusinessPending)
+                {
+                    return Err(P4Error::AckConflict);
                 }
                 self.transport_mdn_accepted = Some(accepted);
                 self.delivery_state = if accepted {
@@ -649,20 +786,22 @@ impl MultiAxisDeliveryTracker {
 
     /// Attempts to requeue an `Unknown` delivery. Rejects automatic resend unless the partner
     /// contract explicitly guarantees idempotent retry OR an operator supplies explicit authorization.
-    /// Never resends when functional or business ACK has already rejected the document.
+    /// Never resends once functional or business ACK has already been recorded.
     pub fn request_resend(&mut self, operator_authorized: bool) -> Result<(), P4Error> {
-        if self.functional_ack == FunctionalAckState::RejectedAck
-            || self.business_ack == BusinessAckState::BusinessRejected
+        if self.functional_ack != FunctionalAckState::Awaiting
+            || self.business_ack != BusinessAckState::BusinessPending
         {
             return Err(P4Error::UnsafeAutoResend);
         }
         match self.delivery_state {
             DeliveryAxisState::Retryable => {
+                self.transport_mdn_accepted = None;
                 self.delivery_state = DeliveryAxisState::Queued;
                 Ok(())
             }
             DeliveryAxisState::Unknown => {
                 if self.partner_supports_idempotent_retry || operator_authorized {
+                    self.transport_mdn_accepted = None;
                     self.delivery_state = DeliveryAxisState::Queued;
                     Ok(())
                 } else {
@@ -824,6 +963,7 @@ impl CellControlPlane {
         entry.source_egress_fenced = false;
         entry.source_ledger_digest = None;
         entry.phase = MigrationPhase::IngressStopped;
+        self.verified_cache.remove(tenant.role());
         Ok(())
     }
 
@@ -956,7 +1096,9 @@ pub fn evaluate_capacity_and_slo(
     headroom_pct: usize,
     samples: &[CapacitySample],
 ) -> CapacityEvaluation {
-    let effective = (validated_cell_capacity_mps * headroom_pct) / 100;
+    let clamped_headroom = headroom_pct.min(100);
+    let effective =
+        ((validated_cell_capacity_mps as u128 * clamped_headroom as u128) / 100) as usize;
     let required_cells = if effective == 0 {
         0
     } else {
@@ -1014,8 +1156,10 @@ fn percentile(sorted: &[u64], pct: usize) -> u64 {
     if sorted.is_empty() {
         return 0;
     }
-    let idx = (sorted.len() * pct).div_ceil(100).saturating_sub(1);
-    sorted[idx.min(sorted.len() - 1)]
+    let idx = (((sorted.len() as u128 * pct as u128).div_ceil(100)) as usize)
+        .saturating_sub(1)
+        .min(sorted.len() - 1);
+    sorted[idx]
 }
 
 /// Per-tenant fair scheduler with per-window quota to prevent noisy-neighbor starvation across cells.
@@ -1355,7 +1499,9 @@ mod tests {
             false,
         );
         tracker.mark_transport_uncertain();
-        tracker.record_ack(AckAxis::FunctionalX12_997, true).unwrap();
+        tracker
+            .record_ack(AckAxis::FunctionalX12_997, true)
+            .unwrap();
         assert_eq!(
             tracker.delivery_state,
             DeliveryAxisState::TransportConfirmed

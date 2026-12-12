@@ -1,7 +1,7 @@
 # HorizonDB EDI — セッション引継ぎ（公式リリース v1.0.0 完了）
 
 更新: 2026-12-06 JST（**公式リリース `v1.0.0` 完了**: 空 Stamp 再試験 `r3` の初回・中間・24 時間最終観測合格および自動撤去完了、優先度 1「管理 SQL 診断」・優先度 2「EDI 同一リージョン PITR 追試（RPO 0.0 秒／RTO 3,079.332218 秒）」・優先度 3「EDI HA `held` 4 段階閉域構成・7 台閉域起動検証（`p3-ediha-20261206t0107z`）」の実機完走・完全撤去完了、WORM 含む全専用 RG 10 件不在・論理削除 KV 0 件・サブスクリプション deployment 103 件の整理完了、P4/P5/P6 ローカル実装・北米標準 ANSI ASC X12 `850`/`997`/`855` 対応・グローバル単一リージョン `SingleRegionPrimary` 対応・MIT ライセンス・日英バイリンガル管理者ドキュメント整備完了）  
-作業場所: `/Users/rifujita/Git_Managed/edi-sample`（Mac Studio、macOS ARM64、現時点で Git リポジトリなし）
+作業場所: `/Users/rifujita/Git_Managed/edi-framework`（Mac Studio、macOS ARM64、現時点で Git リポジトリなし）
 
 ## 最初に読むもの
 

@@ -647,8 +647,9 @@ fn run_fixture() -> Result<Value> {
                 restore_started_utc,
                 restore_ready_utc,
             } => {
-                let connect =
-                    |tenant| authorize_lab(target.connect_promoted(identity, false)?, tenant, false);
+                let connect = |tenant| {
+                    authorize_lab(target.connect_promoted(identity, false)?, tenant, false)
+                };
                 let sessions = [connect(TENANTS[0])?, connect(TENANTS[1])?];
                 let admin = target.connect_promoted(identity, false)?;
                 recovery::reconcile_target_with(

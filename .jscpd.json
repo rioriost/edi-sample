@@ -1,0 +1,31 @@
+{
+  "threshold": 5,
+  "minLines": 12,
+  "minTokens": 80,
+  "reporters": ["console", "json"],
+  "output": "target/jscpd",
+  "mode": "strict",
+  "format": ["rust", "python", "sql", "bash"],
+  "path": [
+    "src",
+    "adapters",
+    "deployments",
+    "labs",
+    "exercises",
+    "scripts",
+    "db",
+    "quality"
+  ],
+  "ignore": [
+    "**/target/**",
+    "**/.git/**",
+    "**/__pycache__/**",
+    "**/fixtures/**",
+    "**/test_*.py",
+    "**/*_test.py",
+    "**/tests.rs",
+    "**/*.arm.json",
+    "**/*.bicepparam",
+    "quality/evidence/**"
+  ]
+}

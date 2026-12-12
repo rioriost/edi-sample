@@ -198,7 +198,7 @@ async fn observe_failure(operation: Operation<'static>, failure: Failure) -> Opt
                     assert_eq!(stream.read_u8().await.unwrap(), b'Q');
                     assert_eq!(startup_message(&mut stream).await, b"START TRANSACTION\0");
                 } else {
-                    for kind in [b'P', b'D', b'S'] {
+                    for kind in *b"PDS" {
                         assert_eq!(stream.read_u8().await.unwrap(), kind);
                         startup_message(&mut stream).await;
                     }

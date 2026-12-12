@@ -183,7 +183,11 @@ impl RecoveryRouting {
         Ok(())
     }
 
-    fn compare_and_route(&self, expected_epoch: u64, next_epoch: u64) -> Result<Option<Routed<'_>>> {
+    fn compare_and_route(
+        &self,
+        expected_epoch: u64,
+        next_epoch: u64,
+    ) -> Result<Option<Routed<'_>>> {
         let mut file = self.file.lock().map_err(|_| "routing-lock")?;
         let (phase, epoch) = Self::read_state(&mut file)?;
         if phase != PHASE_FENCED || epoch != expected_epoch || next_epoch != expected_epoch + 1 {
@@ -254,8 +258,7 @@ struct LoopbackRelay {
 
 impl LoopbackRelay {
     fn start(target_port: u16, routing: Arc<RecoveryRouting>, leg: RoutingLeg) -> Result<Self> {
-        let listener =
-            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "relay-bind")?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "relay-bind")?;
         let port = listener.local_addr().map_err(|_| "relay-addr")?.port();
         let denied = Arc::new(AtomicUsize::new(0));
         let denied_count = Arc::clone(&denied);
@@ -337,7 +340,7 @@ struct FenceState {
     source_sha256: String,
     objectives_sha256: String,
     bearer_token: String,
-    source_fingerprints: Vec< (String, String, String, Option<String>) >,
+    source_fingerprints: Vec<(String, String, String, Option<String>)>,
 }
 
 #[derive(Clone)]
@@ -464,11 +467,7 @@ fn format_epoch_micros(total_micros: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{micros:06}Z")
 }
 
-fn db_utc(
-    db: &mut Client,
-    floor_utc: Option<&str>,
-    ceiling_utc: Option<&str>,
-) -> Result<String> {
+fn db_utc(db: &mut Client, floor_utc: Option<&str>, ceiling_utc: Option<&str>) -> Result<String> {
     let row = db
         .query_one(
             "SELECT to_char(
@@ -587,8 +586,7 @@ fn ensure_tls_material(
         let _ = fs::remove_file(&ext_path);
         let _ = fs::remove_file(&rnd_path);
         for path in [&ca_path, &cert_path, &key_path] {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-                .map_err(|_| "tls-perm")?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|_| "tls-perm")?;
         }
         File::open(tls_dir)
             .and_then(|d| d.sync_all())
@@ -720,11 +718,13 @@ fn spawn_intake_server(
         .map_err(|_| "intake-tls")?;
     let handle = ServerHandle::new();
     let server_handle = handle.clone();
-    let app = Router::new().route("/orders", post(handle_intake)).with_state(state);
+    let app = Router::new()
+        .route("/orders", post(handle_intake))
+        .with_state(state);
     let join = rt.spawn(async move {
         let _ = from_tcp_rustls(listener, tls)
             .map_err(|_| io::Error::other("tls"))
-            .and_then(|srv| Ok(srv.handle(server_handle).serve(app.into_make_service())))
+            .map(|srv| srv.handle(server_handle).serve(app.into_make_service()))
             .unwrap()
             .await;
     });
@@ -759,7 +759,7 @@ fn spawn_partner_server(
     let join = rt.spawn(async move {
         let _ = from_tcp_rustls(listener, tls)
             .map_err(|_| io::Error::other("tls"))
-            .and_then(|srv| Ok(srv.handle(server_handle).serve(app.into_make_service())))
+            .map(|srv| srv.handle(server_handle).serve(app.into_make_service()))
             .unwrap()
             .await;
     });
@@ -789,8 +789,7 @@ fn read_partner_journal(path: &Path) -> Result<Vec<PartnerReceipt>> {
     let content = fs::read_to_string(path).map_err(|_| "partner-read")?;
     let mut rows = Vec::new();
     for line in content.lines() {
-        let receipt: PartnerReceipt =
-            serde_json::from_str(line).map_err(|_| "partner-decode")?;
+        let receipt: PartnerReceipt = serde_json::from_str(line).map_err(|_| "partner-decode")?;
         if !valid_delivery_id(&receipt.delivery_id) || receipt.sha256.len() != 64 {
             return Err("partner-decode");
         }
@@ -799,7 +798,11 @@ fn read_partner_journal(path: &Path) -> Result<Vec<PartnerReceipt>> {
     Ok(rows)
 }
 
-fn seed_partner_journal(work: &Path, run: Uuid, journal_path: &Path) -> Result<Vec<PartnerReceipt>> {
+fn seed_partner_journal(
+    work: &Path,
+    run: Uuid,
+    journal_path: &Path,
+) -> Result<Vec<PartnerReceipt>> {
     let mut receipts = Vec::with_capacity(4);
     let mut encoded = Vec::new();
     for marker in MARKERS {
@@ -873,13 +876,10 @@ fn query_sql_inventory(sessions: &mut [Session; 2], run: Uuid) -> Result<Map<Str
             .map_err(|_| "inventory-tz")?;
         tx.query_one("SELECT set_config('edi.tenant_id', $1, true)", &[&role])
             .map_err(|_| "inventory-tenant")?;
-        let row = tx
-            .query_one(&sql, &[])
-            .map_err(|_| "inventory-query")?;
+        let row = tx.query_one(&sql, &[]).map_err(|_| "inventory-query")?;
         let raw_json: String = row.try_get(0).map_err(|_| "inventory-json")?;
         tx.rollback().map_err(|_| "inventory-end")?;
-        let parsed: Value =
-            serde_json::from_str(&raw_json).map_err(|_| "inventory-parse")?;
+        let parsed: Value = serde_json::from_str(&raw_json).map_err(|_| "inventory-parse")?;
         let tables = parsed
             .get("tables")
             .and_then(Value::as_object)
@@ -971,10 +971,7 @@ fn readback_audit_checkpoints(audit_dir: &Path, run: Uuid) -> Result<Vec<Value>>
         if seq > MARKERS.len() {
             return Err("audit-count");
         }
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| "audit-name")?;
+        let name = entry.file_name().into_string().map_err(|_| "audit-name")?;
         let prefix = format!("batch-{seq:019}-");
         let Some(expected_sha) = name
             .strip_prefix(&prefix)
@@ -1046,11 +1043,7 @@ fn readback_blob_checkpoints(work: &Path, run: Uuid) -> Result<Vec<Value>> {
     Ok(checkpoints)
 }
 
-fn readback_partner_checkpoints(
-    journal_path: &Path,
-    work: &Path,
-    run: Uuid,
-) -> Result<Vec<Value>> {
+fn readback_partner_checkpoints(journal_path: &Path, work: &Path, run: Uuid) -> Result<Vec<Value>> {
     let journal = read_partner_journal(journal_path)?;
     if journal.len() != 4 {
         return Err("partner-journal-count");
@@ -1240,8 +1233,7 @@ fn run_project_suppression(
     if !output.status.success() {
         return Err("suppression-failed");
     }
-    let parsed: Value =
-        serde_json::from_slice(&output.stdout).map_err(|_| "suppression-decode")?;
+    let parsed: Value = serde_json::from_slice(&output.stdout).map_err(|_| "suppression-decode")?;
     let held = parsed
         .get("heldUnknownDeliveries")
         .and_then(Value::as_array)
@@ -1384,7 +1376,13 @@ where
     let routing_dir = root.join("routing");
     let tls_dir = root.join("tls");
     let probe_dir = root.join("probe");
-    for dir in [&receipts_dir, &audit_dir, &routing_dir, &tls_dir, &probe_dir] {
+    for dir in [
+        &receipts_dir,
+        &audit_dir,
+        &routing_dir,
+        &tls_dir,
+        &probe_dir,
+    ] {
         ensure_private_dir(dir)?;
     }
 
@@ -1457,10 +1455,7 @@ where
                 return Err("source-intake-precheck");
             }
 
-            let committed_floor = db_rows[0]
-                .2
-                .as_str()
-                .max(db_rows[1].2.as_str());
+            let committed_floor = db_rows[0].2.as_str().max(db_rows[1].2.as_str());
             let incident = committed_floor.to_owned();
 
             source_intake.shutdown(rt);
@@ -1672,7 +1667,11 @@ fn replay_marker_b_without_send(
     partner_delivery_id: &str,
     partner_sha256: &str,
 ) -> Result<()> {
-    if session.receive(work_b, &order_b.raw).map_err(|_| "replay-receive")? != Receipt::Stored {
+    if session
+        .receive(work_b, &order_b.raw)
+        .map_err(|_| "replay-receive")?
+        != Receipt::Stored
+    {
         return Err("replay-not-fresh");
     }
     let claim = session
@@ -1718,6 +1717,7 @@ fn replay_marker_b_without_send(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn reconcile_target_with(
     mut sessions: [Session; 2],
     mut admin_db: Client,
@@ -1766,8 +1766,7 @@ pub(crate) fn reconcile_target_with(
             write_private_json(&receipts_dir.join("objectives.json"), &objectives_doc)?;
         fence_state.source_sha256 = new_source_sha;
         fence_state.objectives_sha256 = new_objectives_sha;
-        let updated_fence =
-            serde_json::to_value(&fence_state).map_err(|_| "fence-state-encode")?;
+        let updated_fence = serde_json::to_value(&fence_state).map_err(|_| "fence-state-encode")?;
         write_private_json(&root.join("fence-state.json"), &updated_fence)?;
     }
 
@@ -1844,7 +1843,10 @@ pub(crate) fn reconcile_target_with(
             "heldUnknownDeliveries": pre_held,
             "retainedConfirmedDeliveries": pre_confirmed,
         });
-        write_private_json(&receipts_dir.join("pre-reconcile-candidate.json"), &pre_candidate)?;
+        write_private_json(
+            &receipts_dir.join("pre-reconcile-candidate.json"),
+            &pre_candidate,
+        )?;
         let (pre_code, _, _) = run_verify_recovery(
             &receipts_dir,
             "pre-reconcile-candidate.json",
@@ -1954,8 +1956,12 @@ pub(crate) fn reconcile_target_with(
     let verifier_summary: Value =
         serde_json::from_str(&stdout).map_err(|_| "pre-resume-summary-decode")?;
     if verifier_summary.get("result").and_then(Value::as_str) != Some("pass")
-        || verifier_summary.get("check").and_then(Value::as_str) != Some("pre-resume-reconciliation")
-        || verifier_summary.get("rpoTargetMet").and_then(Value::as_bool) != Some(true)
+        || verifier_summary.get("check").and_then(Value::as_str)
+            != Some("pre-resume-reconciliation")
+        || verifier_summary
+            .get("rpoTargetMet")
+            .and_then(Value::as_bool)
+            != Some(true)
     {
         return Err("pre-resume-summary-invalid");
     }
@@ -1978,6 +1984,7 @@ pub(crate) fn reconcile_target_with(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resume_target_with<FS, FT>(
     target_session_a: Session,
     mut target_admin_db: Client,
@@ -2320,10 +2327,7 @@ where
         }
     }
 
-    let mut recovery_map = reconcile_doc
-        .as_object()
-        .ok_or("reconcile-object")?
-        .clone();
+    let mut recovery_map = reconcile_doc.as_object().ok_or("reconcile-object")?.clone();
     recovery_map.insert("approvedUtc".to_owned(), Value::String(approved_utc));
     recovery_map.insert("routedUtc".to_owned(), Value::String(routed_utc));
     recovery_map.insert(
@@ -2373,9 +2377,18 @@ where
     let verifier_summary: Value =
         serde_json::from_str(&final_out).map_err(|_| "final-summary-decode")?;
     if verifier_summary.get("result").and_then(Value::as_str) != Some("pass")
-        || verifier_summary.get("sourceVersion").and_then(Value::as_i64) != Some(2)
-        || verifier_summary.get("rpoTargetMet").and_then(Value::as_bool) != Some(true)
-        || verifier_summary.get("rtoTargetMet").and_then(Value::as_bool) != Some(true)
+        || verifier_summary
+            .get("sourceVersion")
+            .and_then(Value::as_i64)
+            != Some(2)
+        || verifier_summary
+            .get("rpoTargetMet")
+            .and_then(Value::as_bool)
+            != Some(true)
+        || verifier_summary
+            .get("rtoTargetMet")
+            .and_then(Value::as_bool)
+            != Some(true)
     {
         return Err("final-summary-invalid");
     }
@@ -2395,11 +2408,7 @@ where
     }))
 }
 
-pub(crate) fn export_receipts_with(
-    run: Uuid,
-    work: &Path,
-    kind: ExportKind,
-) -> Result<Value> {
+pub(crate) fn export_receipts_with(run: Uuid, work: &Path, kind: ExportKind) -> Result<Value> {
     let root = recovery_root(work, run);
     let receipts_dir = root.join("receipts");
     let approval_path = receipts_dir.join("approval.json");
@@ -2423,11 +2432,7 @@ pub(crate) fn export_receipts_with(
         return Err("export-receipts-unverified");
     }
     let files: &[&str] = match kind {
-        ExportKind::Inputs => &[
-            "source.json",
-            "objectives.json",
-            "checkpoint-inputs.json",
-        ],
+        ExportKind::Inputs => &["source.json", "objectives.json", "checkpoint-inputs.json"],
         ExportKind::Checkpoints => &[
             "db-checkpoints.json",
             "blob-checkpoints.json",
@@ -2491,10 +2496,7 @@ pub(crate) fn verify_synthetic_v2_pipeline(work: &Path) -> Result<()> {
         inventory.insert(key.to_owned(), Value::Array(Vec::new()));
     }
 
-    let times = [
-        "2026-12-05T11:30:00.100000Z",
-        "2026-12-05T11:35:05.200000Z",
-    ];
+    let times = ["2026-12-05T11:30:00.100000Z", "2026-12-05T11:35:05.200000Z"];
     let mut synthetic_fps = Vec::with_capacity(4);
     for (idx, marker) in MARKERS.iter().enumerate() {
         let dir = work.join(format!("p3pitr-{}-{marker}", run.simple()));
@@ -2543,14 +2545,26 @@ pub(crate) fn verify_synthetic_v2_pipeline(work: &Path) -> Result<()> {
                 .as_array_mut()
                 .unwrap()
                 .push(json!([role, "order-v1", key, "applied", raw_sha, 1, true]));
-            inventory["orders"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!([role, "order-v1", key, format!("order-{key}"), 2, 125, 250, "USD"]));
+            inventory["orders"].as_array_mut().unwrap().push(json!([
+                role,
+                "order-v1",
+                key,
+                format!("order-{key}"),
+                2,
+                125,
+                250,
+                "USD"
+            ]));
             inventory["effect_ledger"]
                 .as_array_mut()
                 .unwrap()
-                .push(json!([role, "order-v1", key, "create_order", format!("order-{key}")]));
+                .push(json!([
+                    role,
+                    "order-v1",
+                    key,
+                    "create_order",
+                    format!("order-{key}")
+                ]));
             inventory["outbox"]
                 .as_array_mut()
                 .unwrap()
@@ -2565,18 +2579,23 @@ pub(crate) fn verify_synthetic_v2_pipeline(work: &Path) -> Result<()> {
                 .as_array_mut()
                 .unwrap()
                 .push(json!([role, "order-v1", key, "delivery"]));
-            inventory["delivery"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!([role, "order-v1", key, "transport_confirmed"]));
+            inventory["delivery"].as_array_mut().unwrap().push(json!([
+                role,
+                "order-v1",
+                key,
+                "transport_confirmed"
+            ]));
             inventory["delivery_attempt"]
                 .as_array_mut()
                 .unwrap()
                 .push(json!([role, "order-v1", key, attempt_id]));
-            inventory["ack"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!([role, "order-v1", key, "transport", true]));
+            inventory["ack"].as_array_mut().unwrap().push(json!([
+                role,
+                "order-v1",
+                key,
+                "transport",
+                true
+            ]));
         }
     }
 
@@ -2626,7 +2645,8 @@ pub(crate) fn verify_synthetic_v2_pipeline(work: &Path) -> Result<()> {
         "rpoLimitSeconds": SAME_REGION_RPO_LIMIT_SECONDS,
         "rtoLimitSeconds": SAME_REGION_RTO_LIMIT_SECONDS,
     });
-    let objectives_sha = write_private_json(&receipts_dir.join("objectives.json"), &objectives_doc)?;
+    let objectives_sha =
+        write_private_json(&receipts_dir.join("objectives.json"), &objectives_doc)?;
 
     let db_json = db_rows
         .iter()
@@ -2664,7 +2684,8 @@ pub(crate) fn verify_synthetic_v2_pipeline(work: &Path) -> Result<()> {
         "heldUnknownDeliveries": held,
         "retainedConfirmedDeliveries": confirmed,
     });
-    let reconciliation_sha = write_private_json(&receipts_dir.join("reconciliation.json"), &reconcile_doc)?;
+    let reconciliation_sha =
+        write_private_json(&receipts_dir.join("reconciliation.json"), &reconcile_doc)?;
     let (pre_code, _, _) =
         run_verify_recovery(&receipts_dir, "reconciliation.json", &["--pre-resume"])?;
     if pre_code != 0 {
@@ -2682,18 +2703,29 @@ pub(crate) fn verify_synthetic_v2_pipeline(work: &Path) -> Result<()> {
     let _ = write_private_json(&approval_path, &approval_doc)?;
 
     let probe_order = Order::new(run, Tenant::A, "probe")?;
-    let probe_id_bytes =
-        serde_json::to_vec(&json!(["edi_tenant_a", "order-v1", probe_order.key]))
-            .map_err(|_| "probe-id")?;
+    let probe_id_bytes = serde_json::to_vec(&json!(["edi_tenant_a", "order-v1", probe_order.key]))
+        .map_err(|_| "probe-id")?;
     let probe_delivery_id = raw::digest(&probe_id_bytes);
 
     let mut recovery_map = reconcile_doc.as_object().unwrap().clone();
-    recovery_map.insert("approvedUtc".to_owned(), json!("2026-12-05T11:50:06.000000Z"));
+    recovery_map.insert(
+        "approvedUtc".to_owned(),
+        json!("2026-12-05T11:50:06.000000Z"),
+    );
     recovery_map.insert("routedUtc".to_owned(), json!("2026-12-05T11:50:07.000000Z"));
-    recovery_map.insert("newEgressEnabledUtc".to_owned(), json!("2026-12-05T11:50:08.000000Z"));
+    recovery_map.insert(
+        "newEgressEnabledUtc".to_owned(),
+        json!("2026-12-05T11:50:08.000000Z"),
+    );
     recovery_map.insert("probeDeliveryId".to_owned(), json!(probe_delivery_id));
-    recovery_map.insert("intakeSucceededUtc".to_owned(), json!("2026-12-05T11:50:07.500000Z"));
-    recovery_map.insert("deliveryAckedUtc".to_owned(), json!("2026-12-05T11:50:09.000000Z"));
+    recovery_map.insert(
+        "intakeSucceededUtc".to_owned(),
+        json!("2026-12-05T11:50:07.500000Z"),
+    );
+    recovery_map.insert(
+        "deliveryAckedUtc".to_owned(),
+        json!("2026-12-05T11:50:09.000000Z"),
+    );
     recovery_map.insert(
         "emittedDeliveries".to_owned(),
         json!([{"deliveryId": probe_delivery_id, "sentUtc": "2026-12-05T11:50:08.500000Z"}]),
@@ -2785,4 +2817,3 @@ pub(crate) fn verify_synthetic_v2_pipeline(work: &Path) -> Result<()> {
     }
     Ok(())
 }
-

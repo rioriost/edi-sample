@@ -28,8 +28,8 @@ fn p4_and_p5_end_to_end_pipeline_verifies_invariants_inv01_through_inv07() {
         tenant: Tenant::A.role().into(),
         as2_from: "PARTNER-AS2-A".into(),
         as2_to: "HORIZON-AS2-HUB".into(),
-        expected_cert_sha256:
-            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        expected_cert_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            .into(),
         partner_supports_idempotent_retry: false,
     };
     agreements.insert(agreement.agreement_id.clone(), agreement.clone());
@@ -149,13 +149,8 @@ fn p4_and_p5_end_to_end_pipeline_verifies_invariants_inv01_through_inv07() {
     assert!(cp.verify_worker_fence(Tenant::A, "cell-02", 2).is_ok());
 
     // 3. P4: Multi-axis ACK state machine & 20 KiB capacity/SLO harness.
-    let mut tracker = MultiAxisDeliveryTracker::new(
-        Tenant::A,
-        "order-v1",
-        "msg-e2e-20kib",
-        "deliv-e2e-1",
-        false,
-    );
+    let mut tracker =
+        MultiAxisDeliveryTracker::new(Tenant::A, "order-v1", "msg-e2e-20kib", "deliv-e2e-1", false);
     tracker.mark_transport_uncertain();
     assert_eq!(
         tracker.request_resend(false),
@@ -317,7 +312,7 @@ fn p4_and_p5_end_to_end_pipeline_verifies_invariants_inv01_through_inv07() {
     use edi_local::p6_readiness::{
         CellTelemetrySample, DeploymentTopologyScope, GuardrailThresholds, ReadinessBlockReason,
         RequirementEvidence, ReviewRequirementId, RolloutStage, SignedArtifactBundle,
-        StakeholderApproval, StakeholderRole, StagedRolloutController, TraceabilityMatrix,
+        StagedRolloutController, StakeholderApproval, StakeholderRole, TraceabilityMatrix,
         VerificationStatus,
     };
 
@@ -458,4 +453,3 @@ fn p4_and_p5_end_to_end_pipeline_verifies_invariants_inv01_through_inv07() {
         .unwrap();
     assert_eq!(rollout.active_image_digest(), rollback_bundle.image_digest);
 }
-

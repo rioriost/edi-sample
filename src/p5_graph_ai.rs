@@ -16,13 +16,19 @@ pub enum P5Error {
     StagingValidationFailed,
     #[error("traversal depth exceeds maximum permitted bound")]
     TraversalDepthExceeded,
-    #[error("AI candidate claim cannot directly mutate authoritative business or graph facts (INV-07)")]
+    #[error(
+        "AI candidate claim cannot directly mutate authoritative business or graph facts (INV-07)"
+    )]
     DirectAiMutationForbidden,
-    #[error("AI candidate approval requires valid reviewer, deterministic validation, and matching configuration version CAS")]
+    #[error(
+        "AI candidate approval requires valid reviewer, deterministic validation, and matching configuration version CAS"
+    )]
     ApprovalValidationFailed,
     #[error("prompt contains unmasked secret or forbidden injection directive")]
     PromptPolicyViolation,
-    #[error("Copilot tool invocation attempted a forbidden write, route, or egress action (INV-07)")]
+    #[error(
+        "Copilot tool invocation attempted a forbidden write, route, or egress action (INV-07)"
+    )]
     ForbiddenCopilotToolAction,
     #[error("AI citation references an unauthorized or non-existent evidence document")]
     UnauthorizedCitation,
@@ -148,12 +154,9 @@ struct GraphStore {
 
 impl GraphStore {
     fn digest(&self) -> String {
-        let serialized = serde_json::to_vec(&(
-            &self.vertices,
-            &self.edges,
-            &self.contiguous_watermark_seq,
-        ))
-        .unwrap_or_default();
+        let serialized =
+            serde_json::to_vec(&(&self.vertices, &self.edges, &self.contiguous_watermark_seq))
+                .unwrap_or_default();
         raw::digest(&serialized)
     }
 }
@@ -203,10 +206,7 @@ impl SupplyChainGraphEngine {
     /// Ingests a committed business delta event into the active graph projection.
     /// Returns `Ok(true)` if immediately applied and watermark advanced, or `Ok(false)` if deduplicated
     /// or parked in the gap buffer awaiting missing prior sequence numbers.
-    pub fn ingest_committed_event(
-        &mut self,
-        event: ProjectionDeltaEvent,
-    ) -> Result<bool, P5Error> {
+    pub fn ingest_committed_event(&mut self, event: ProjectionDeltaEvent) -> Result<bool, P5Error> {
         Self::ingest_into_store(&mut self.active, event)
     }
 
@@ -276,22 +276,14 @@ impl SupplyChainGraphEngine {
             if event.entity_version > existing.entity_version + 1 {
                 // Entity version gap: park without advancing watermark.
                 store.gap_buffer.insert(
-                    (
-                        tenant_key,
-                        event.partition_id.clone(),
-                        event.sequence_no,
-                    ),
+                    (tenant_key, event.partition_id.clone(), event.sequence_no),
                     event,
                 );
                 return Ok(());
             }
         } else if event.entity_version != 1 {
             store.gap_buffer.insert(
-                (
-                    tenant_key,
-                    event.partition_id.clone(),
-                    event.sequence_no,
-                ),
+                (tenant_key, event.partition_id.clone(), event.sequence_no),
                 event,
             );
             return Ok(());
@@ -725,6 +717,10 @@ impl AiGovernanceBoundary {
 
     /// Indexes a redacted evidence chunk into the tenant-isolated partition after checking model/dimension
     /// and ensuring no raw secrets or private keys are present.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Evidence indexing requires explicit tenant, document, keyword, and pinned model parameters"
+    )]
     pub fn index_tenant_evidence(
         &mut self,
         tenant: Tenant,
@@ -771,9 +767,7 @@ impl AiGovernanceBoundary {
         };
         partition
             .iter()
-            .filter(|chunk| {
-                chunk.tenant == caller.role() && chunk.keywords.contains(query_keyword)
-            })
+            .filter(|chunk| chunk.tenant == caller.role() && chunk.keywords.contains(query_keyword))
             .take(top_k)
             .cloned()
             .collect()
@@ -1026,8 +1020,7 @@ mod tests {
         ai.set_feature_state(PreviewFeatureState::ApprovedEnabled);
         ai.set_tenant_token_budget(Tenant::A, 1_000);
         assert_eq!(
-            ai.try_advisory_enrichment(Tenant::A, 600, claim)
-                .unwrap(),
+            ai.try_advisory_enrichment(Tenant::A, 600, claim).unwrap(),
             AdvisoryEnrichmentOutcome::CandidateProposed {
                 claim_id: "claim-001".to_owned()
             }
@@ -1117,10 +1110,10 @@ mod tests {
             ),
             Err(P5Error::PromptPolicyViolation)
         );
-        assert!(AiGovernanceBoundary::authorize_copilot_tool(
-            CopilotToolAction::ReadAuthorizedGraph
-        )
-        .is_ok());
+        assert!(
+            AiGovernanceBoundary::authorize_copilot_tool(CopilotToolAction::ReadAuthorizedGraph)
+                .is_ok()
+        );
         assert_eq!(
             AiGovernanceBoundary::authorize_copilot_tool(CopilotToolAction::MutateBusinessOrder),
             Err(P5Error::ForbiddenCopilotToolAction)

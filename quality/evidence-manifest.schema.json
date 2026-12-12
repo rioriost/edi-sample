@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rioriost/edi-framework/quality/evidence-manifest.schema.json",
+  "title": "EDI Framework Verification Evidence Manifest",
+  "description": "Schema for machine-generated verification and quality gate evidence manifests stamped with Git commit metadata and SHA-256 artifact digests.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "repository",
+    "git_commit",
+    "git_tree_dirty",
+    "generated_at",
+    "mode",
+    "tool_versions",
+    "gate_results",
+    "invariants_verified",
+    "artifacts"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "repository": {
+      "type": "string",
+      "const": "rioriost/edi-framework"
+    },
+    "git_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "40-character lowercase hexadecimal Git commit SHA of HEAD when evidence was generated."
+    },
+    "git_tree_dirty": {
+      "type": "boolean",
+      "description": "True if git status had uncommitted changes when evidence was generated."
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "UTC ISO-8601 timestamp (YYYY-MM-DDTHH:MM:SSZ)."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["pr", "nightly"]
+    },
+    "tool_versions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "gate_results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate_id", "status", "summary"],
+        "properties": {
+          "gate_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": ["passed", "failed", "skipped"]
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "invariants_verified": {
+      "type": "array",
+      "minItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^INV-0[1-8]$"
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "byte_length", "role"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "byte_length": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "formal_spec",
+              "product_source",
+              "property_test",
+              "quality_policy",
+              "sql_migration"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

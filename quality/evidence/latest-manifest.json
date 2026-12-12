@@ -1,0 +1,154 @@
+{
+  "schema_version": "1.0",
+  "repository": "rioriost/edi-framework",
+  "git_commit": "3ae440a12bf9742ddb25f30701d50b76cc3dbd81",
+  "git_tree_dirty": true,
+  "generated_at": "2026-12-12T01:45:27Z",
+  "mode": "pr",
+  "tool_versions": {
+    "python": "3.15.3",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)",
+    "clippy": "clippy 0.1.100",
+    "lean": "Lean (version 4.15.0, arm64-apple-darwin23.6.0, commit 11651562caae, Release)"
+  },
+  "gate_results": [
+    {
+      "gate_id": "rule1_tautological_assertions",
+      "status": "passed",
+      "summary": "0 violations"
+    },
+    {
+      "gate_id": "rule2_silent_exception_swallowing",
+      "status": "passed",
+      "summary": "0 violations"
+    },
+    {
+      "gate_id": "rule3_rust_non_test_safety",
+      "status": "passed",
+      "summary": "0 violations"
+    },
+    {
+      "gate_id": "rule4_stale_names_and_paths",
+      "status": "passed",
+      "summary": "0 violations"
+    },
+    {
+      "gate_id": "rule5_github_actions_sha_pinning",
+      "status": "passed",
+      "summary": "0 violations"
+    },
+    {
+      "gate_id": "phase02_clone_disposition_and_independence",
+      "status": "passed",
+      "summary": "0 violations"
+    },
+    {
+      "gate_id": "phase04_invariants_traceability",
+      "status": "passed",
+      "summary": "0 violations"
+    }
+  ],
+  "invariants_verified": [
+    "INV-01",
+    "INV-02",
+    "INV-03",
+    "INV-04",
+    "INV-05",
+    "INV-06",
+    "INV-07",
+    "INV-08"
+  ],
+  "artifacts": [
+    {
+      "path": "spec/lean/LocalOrder.lean",
+      "sha256": "9d6e1a9949a6592b59947167b65ebe2455b4baf1cb73d7f03ef231c5de0993c5",
+      "byte_length": 3174,
+      "role": "formal_spec"
+    },
+    {
+      "path": "spec/lean/LocalLedger.lean",
+      "sha256": "de8725045ddc02d7717f76e8d09951494725d7fa9c7ba560a18f0e873292a10d",
+      "byte_length": 16101,
+      "role": "formal_spec"
+    },
+    {
+      "path": "spec/tla/LocalEdi.tla",
+      "sha256": "ada754af5d8353caa7226c3bccbc5d18aa2d67dc422a2af671d493459454257c",
+      "byte_length": 8319,
+      "role": "formal_spec"
+    },
+    {
+      "path": "spec/tla/LocalEdiProgress.tla",
+      "sha256": "ffaacf0b880650ce10f88365382c59438f196c6a4faf7f992c6e49c996f21059",
+      "byte_length": 1568,
+      "role": "formal_spec"
+    },
+    {
+      "path": "src/domain.rs",
+      "sha256": "094325d3a5f9f5cc2943052fb7ca01f3e565e90d86402d073a21b4bc4fe49f29",
+      "byte_length": 7347,
+      "role": "product_source"
+    },
+    {
+      "path": "src/p4_protocol.rs",
+      "sha256": "4cfbc8f0f74b45b6684f41975d239ac08554b55b609252478c43e071302f4eae",
+      "byte_length": 55350,
+      "role": "product_source"
+    },
+    {
+      "path": "src/p5_graph_ai.rs",
+      "sha256": "bea371c7c82a844c863f0ebf1cd956837a4fc9a1bd665ee149cec109729f421a",
+      "byte_length": 41350,
+      "role": "product_source"
+    },
+    {
+      "path": "src/p6_readiness.rs",
+      "sha256": "48aaf1ecc30b6e30965d2eb7c0352da0b55f1bf2ffa2a393274fc43d78966171",
+      "byte_length": 39847,
+      "role": "product_source"
+    },
+    {
+      "path": "tests/p4_p5_acceptance.rs",
+      "sha256": "bbf4218229ead3c8179e5ae9688b38edbd9845643ccb3154f4143e5d6e780345",
+      "byte_length": 17565,
+      "role": "property_test"
+    },
+    {
+      "path": "tests/property_invariants.rs",
+      "sha256": "5ba2d56c0b7bacbc86379f135825dedb17923020f66073aa036312367547ee82",
+      "byte_length": 42,
+      "role": "property_test"
+    },
+    {
+      "path": "tests/property/mod.rs",
+      "sha256": "51259f697026098909ae7a0e82dcf70c891acd40adc994850d9aa2b009060df5",
+      "byte_length": 31675,
+      "role": "property_test"
+    },
+    {
+      "path": "quality/clone-disposition.json",
+      "sha256": "02ef1adeb5d80c93831d7fb1cff354f854f1bbf8e648c84b3e8d503ab7b2f184",
+      "byte_length": 10782,
+      "role": "quality_policy"
+    },
+    {
+      "path": "quality/invariants-traceability.json",
+      "sha256": "8641ad9b8c41695a397dd562ab3a4815b9ae051533d22a9855eafb9fa7c6954d",
+      "byte_length": 8269,
+      "role": "quality_policy"
+    },
+    {
+      "path": "quality/evidence-manifest.schema.json",
+      "sha256": "0228c7d75fd17517a3115d9b65aeb5deb6e59f1e86d366d080be4cc15e8575c8",
+      "byte_length": 3173,
+      "role": "quality_policy"
+    },
+    {
+      "path": "db/migrations/_0001_edi_schema.sql",
+      "sha256": "a27989e2f764d16a5b6f388cc6c658ff79d43e29632bf7e6643c665ab3b1d13b",
+      "byte_length": 10220,
+      "role": "sql_migration"
+    }
+  ]
+}

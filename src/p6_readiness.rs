@@ -313,10 +313,9 @@ impl TraceabilityMatrix {
             let severity = id.severity();
             let scope = id.scope();
             let required_for_release = match scope {
-                RequirementScope::CoreEdiMandatory => matches!(
-                    severity,
-                    ReviewSeverity::P0 | ReviewSeverity::P1
-                ),
+                RequirementScope::CoreEdiMandatory => {
+                    matches!(severity, ReviewSeverity::P0 | ReviewSeverity::P1)
+                }
                 RequirementScope::P5GraphAiOptional => {
                     p5_graph_ai_enabled
                         && matches!(severity, ReviewSeverity::P0 | ReviewSeverity::P1)
@@ -327,10 +326,9 @@ impl TraceabilityMatrix {
             };
 
             if severity == ReviewSeverity::P2 {
-                let is_verified = self
-                    .evidence
-                    .get(&id)
-                    .is_some_and(|e| e.status == VerificationStatus::Verified && e.has_valid_digest());
+                let is_verified = self.evidence.get(&id).is_some_and(|e| {
+                    e.status == VerificationStatus::Verified && e.has_valid_digest()
+                });
                 if !is_verified {
                     p2_backlog_items.push(id);
                 }
@@ -346,8 +344,7 @@ impl TraceabilityMatrix {
                     if entry.status == VerificationStatus::Verified {
                         if !entry.has_valid_digest() {
                             if required_for_release {
-                                block_reasons
-                                    .push(ReadinessBlockReason::InvalidEvidenceDigest(id));
+                                block_reasons.push(ReadinessBlockReason::InvalidEvidenceDigest(id));
                             }
                         } else {
                             latest_evidence_epoch_ms =
@@ -544,7 +541,9 @@ pub enum P6RolloutError {
     IdenticalCandidateAndRollbackDigest,
     #[error("invalid rollout transition from current stage")]
     InvalidStageTransition,
-    #[error("canary observation window ({observed_ms} ms) is shorter than required ({required_ms} ms)")]
+    #[error(
+        "canary observation window ({observed_ms} ms) is shorter than required ({required_ms} ms)"
+    )]
     InsufficientCanaryObservation { observed_ms: u64, required_ms: u64 },
     #[error("unknown or inactive cell: {0}")]
     UnknownCell(String),
@@ -786,17 +785,18 @@ mod tests {
                 });
                 continue;
             }
-            let regional_dr = (req == ReviewRequirementId::R10RegionalDisasterRecovery).then(|| {
-                RegionalDrMeasurement {
-                    primary_region: "japaneast".to_owned(),
-                    recovery_region: "japanwest".to_owned(),
-                    recovery_region_ga_confirmed: true,
-                    rpo_seconds: 420.0,
-                    rto_seconds: 5_400.0,
-                    four_system_reconciled: true,
-                    source_egress_fenced: true,
-                }
-            });
+            let regional_dr =
+                (req == ReviewRequirementId::R10RegionalDisasterRecovery).then(|| {
+                    RegionalDrMeasurement {
+                        primary_region: "japaneast".to_owned(),
+                        recovery_region: "japanwest".to_owned(),
+                        recovery_region_ga_confirmed: true,
+                        rpo_seconds: 420.0,
+                        rto_seconds: 5_400.0,
+                        four_system_reconciled: true,
+                        source_egress_fenced: true,
+                    }
+                });
             matrix.record_evidence(RequirementEvidence {
                 requirement: req,
                 status: VerificationStatus::Verified,
@@ -809,7 +809,10 @@ mod tests {
         matrix
     }
 
-    fn valid_approvals(manifest_sha256: &str, approved_at_epoch_ms: u64) -> Vec<StakeholderApproval> {
+    fn valid_approvals(
+        manifest_sha256: &str,
+        approved_at_epoch_ms: u64,
+    ) -> Vec<StakeholderApproval> {
         vec![
             StakeholderApproval {
                 role: StakeholderRole::Business,

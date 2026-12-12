@@ -687,8 +687,8 @@ fn p4_as2_edifact_and_p5_graph_ai_pipeline_integrates_with_postgres_ledger() {
         tenant: Tenant::A.role().to_string(),
         as2_from: "PARTNER-AS2-A".to_string(),
         as2_to: "HORIZON-AS2-HUB".to_string(),
-        expected_cert_sha256:
-            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        expected_cert_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            .to_string(),
         partner_supports_idempotent_retry: false,
     };
     agreements.insert(agreement.agreement_id.clone(), agreement.clone());
@@ -732,7 +732,10 @@ fn p4_as2_edifact_and_p5_graph_ai_pipeline_integrates_with_postgres_ledger() {
     let mut cp = CellControlPlane::new(agreements);
     cp.register_tenant_cell(Tenant::A, "cell-01", 1).unwrap();
     let (routed_tenant, cell_id, epoch) = cp.resolve_route_for_agreement("order-v1").unwrap();
-    assert_eq!((routed_tenant, cell_id.as_str(), epoch), (Tenant::A, "cell-01", 1));
+    assert_eq!(
+        (routed_tenant, cell_id.as_str(), epoch),
+        (Tenant::A, "cell-01", 1)
+    );
     assert!(cp.verify_worker_fence(Tenant::A, &cell_id, epoch).is_ok());
 
     // AI advisory failure (circuit open / budget exhausted) must fail open and never block PostgreSQL EDI.
@@ -755,7 +758,8 @@ fn p4_as2_edifact_and_p5_graph_ai_pipeline_integrates_with_postgres_ledger() {
         confidence_bps: 9200,
     };
     assert_eq!(
-        ai.try_advisory_enrichment(Tenant::A, 50, candidate).unwrap(),
+        ai.try_advisory_enrichment(Tenant::A, 50, candidate)
+            .unwrap(),
         AdvisoryEnrichmentOutcome::SkippedCircuitOpenOrBudgetExhausted
     );
     assert_eq!(
@@ -788,13 +792,8 @@ fn p4_as2_edifact_and_p5_graph_ai_pipeline_integrates_with_postgres_ledger() {
         .unwrap();
 
     // Track 4 separate ACK dimensions in P4 without conflating transport MDN, CONTRL, and ORDRSP.
-    let mut ack_tracker = MultiAxisDeliveryTracker::new(
-        Tenant::A,
-        "order-v1",
-        "p4p5-msg-1",
-        "deliv-p4p5-1",
-        false,
-    );
+    let mut ack_tracker =
+        MultiAxisDeliveryTracker::new(Tenant::A, "order-v1", "p4p5-msg-1", "deliv-p4p5-1", false);
     ack_tracker.record_ack(AckAxis::TransportMdn, true).unwrap();
     ack_tracker
         .record_ack(AckAxis::FunctionalContrl, true)
@@ -921,4 +920,3 @@ fn p4_as2_edifact_and_p5_graph_ai_pipeline_integrates_with_postgres_ledger() {
         vec!["lot-p4p5-1", "p4p5-ord-1"]
     );
 }
-

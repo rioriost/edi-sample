@@ -1,0 +1,248 @@
+{
+  "schema_version": "1.0.0",
+  "repository": "rioriost/edi-framework",
+  "recorded_at_utc": "2026-12-12T00:00:00Z",
+  "baseline_metrics": {
+    "rust_files": 41,
+    "python_files": 313,
+    "python_non_test_files": 182,
+    "python_total_lines": 69200,
+    "exact_ast_function_clone_clusters": 45,
+    "shared_function_name_clusters_ge_3": 186,
+    "new_code_duplication_ceiling_pct": 3.0
+  },
+  "independence_policy": {
+    "rule": "Independent verifiers and formal oracles (independent_verifier) MUST NOT import or execute product runtime modules (product) to compute expected digests, ledger transitions, or audit verdicts.",
+    "forbid_product_to_lab_dependency": true,
+    "forbid_verifier_to_product_dependency": true,
+    "forbid_fixed_evidence_mutation": true
+  },
+  "component_classifications": [
+    {
+      "path": "src",
+      "role": "product",
+      "description": "Core Rust B2B EDI runtime: intake, canonical Order domain, AS2/EDIFACT/X12 protocol engine, 4-axis ACK state machine, multi-cell migration control plane, Supply Chain Graph & AI governance, P6 readiness gates, and HorizonDB/Blob/ServiceBus binaries."
+    },
+    {
+      "path": "db/migrations",
+      "role": "product",
+      "description": "Production PostgreSQL 17 / HorizonDB DDL migrations for shared-RLS and database-per-tenant stamp isolation, append-only audit ledger, and delivery state transitions."
+    },
+    {
+      "path": "adapters/servicebus",
+      "role": "shared_helper",
+      "description": "Out-of-process Azure Service Bus AMQP bridge invoked by edi-p2-broker via length-prefixed stdio protocol."
+    },
+    {
+      "path": "deployments/database-per-tenant",
+      "role": "shared_helper",
+      "description": "Entra principal registration, stamp schema installer, and Azure storage control snapshot utilities for database-per-tenant cells."
+    },
+    {
+      "path": "quality",
+      "role": "shared_helper",
+      "description": "Repository quality gate verifier, non-oracle shared helpers, clone disposition registry, and invariant traceability manifest."
+    },
+    {
+      "path": "labs/p2-intake",
+      "role": "independent_verifier",
+      "description": "Isolated P2 raw-blob intake durability and crash-window harness."
+    },
+    {
+      "path": "labs/p2-messaging",
+      "role": "independent_verifier",
+      "description": "Isolated P2 Service Bus AMQP link recovery and duplicate delivery probe."
+    },
+    {
+      "path": "labs/p2-delivery",
+      "role": "independent_verifier",
+      "description": "Isolated P2 partner HTTPS delivery and lost-ACK suppression harness."
+    },
+    {
+      "path": "labs/p2-public-control",
+      "role": "independent_verifier",
+      "description": "Isolated P2 public-network control and Private Link boundary gate."
+    },
+    {
+      "path": "labs/p2-e2e",
+      "role": "independent_verifier",
+      "description": "End-to-end P2 tenant isolation, fault injection, and ARM gate verifier."
+    },
+    {
+      "path": "labs/p3/audit",
+      "role": "independent_verifier",
+      "description": "Independent P3 WORM audit hash-chain verifier, reconciliation notice pipeline, and SQL watchdog verifier (INV-05)."
+    },
+    {
+      "path": "labs/p3/audit-worm",
+      "role": "independent_verifier",
+      "description": "Isolated Azure Immutable Blob legal-hold and time-based retention verifier."
+    },
+    {
+      "path": "labs/p3/audit-worm-horizondb",
+      "role": "independent_verifier",
+      "description": "Isolated HorizonDB-to-WORM export and readback verifier."
+    },
+    {
+      "path": "labs/p3/audit-blob-integration",
+      "role": "independent_verifier",
+      "description": "Isolated audit blob integration template and transport verifier."
+    },
+    {
+      "path": "labs/p3/audit-ddl",
+      "role": "independent_verifier",
+      "description": "Independent PostgreSQL/HorizonDB DDL privilege and append-only trigger verifier."
+    },
+    {
+      "path": "labs/p3/audit-notification",
+      "role": "independent_verifier",
+      "description": "Isolated audit reconciliation notification transport verifier."
+    },
+    {
+      "path": "labs/p3/edi-ha",
+      "role": "independent_verifier",
+      "description": "Independent P3 HA failover, SQL observer, process fence, and SDK/native runtime verifier."
+    },
+    {
+      "path": "labs/p3/ha-pitr",
+      "role": "independent_verifier",
+      "description": "Isolated HA + PITR guest and Bicep topology verifier."
+    },
+    {
+      "path": "labs/p3/pitr-restore",
+      "role": "independent_verifier",
+      "description": "Isolated PITR restore target verification harness."
+    },
+    {
+      "path": "labs/p3/recovery",
+      "role": "independent_verifier",
+      "description": "Independent 4-system (Raw Blob, DB PITR, WORM Audit, Partner ACK) reconciliation oracle (INV-08)."
+    },
+    {
+      "path": "labs/p3/release",
+      "role": "independent_verifier",
+      "description": "Independent release readiness and federated identity gate verifier."
+    },
+    {
+      "path": "labs/p3/secret-rotation",
+      "role": "independent_verifier",
+      "description": "Isolated zero-downtime secret and certificate rotation verifier."
+    },
+    {
+      "path": "exercises/p3-pitr",
+      "role": "independent_verifier",
+      "description": "Executable 4-system PITR failover, fencing, and reconciliation rehearsal harness."
+    },
+    {
+      "path": "spec/lean",
+      "role": "independent_verifier",
+      "description": "Lean 4 formal specifications and machine-checked proofs for canonical order arithmetic, idempotent ledger apply, and delivery transitions."
+    },
+    {
+      "path": "spec/tla",
+      "role": "independent_verifier",
+      "description": "TLA+ temporal logic specifications for RawBeforeAck, NoAutoResendFromUnknown, and liveness."
+    },
+    {
+      "path": "labs/p3/audit/fixtures",
+      "role": "fixed_evidence",
+      "description": "Immutable signed audit manifest and evidence fixtures for regression verification."
+    },
+    {
+      "path": "labs/p3/recovery/fixtures",
+      "role": "fixed_evidence",
+      "description": "Immutable 4-system PITR recovery rehearsal fixtures."
+    },
+    {
+      "path": "labs/p3/release/fixtures",
+      "role": "fixed_evidence",
+      "description": "Immutable release gate evidence bundles."
+    }
+  ],
+  "clone_dispositions": [
+    {
+      "cluster_id": "CLONE-001",
+      "pattern": "Canonical SHA-256 digest and JSON canonicalization (`digest`, `sha256`, `canonical`)",
+      "locations": [
+        "labs/p2-e2e/scripts/tenant-flow.py",
+        "labs/p3/audit/verify_audit.py",
+        "labs/p3/audit/export/checkpoint/issue.py",
+        "labs/p3/edi-ha/native_runtime.py",
+        "labs/p3/edi-ha/sdk_runtime.py",
+        "labs/p3/release/verify_release.py"
+      ],
+      "disposition": "intentional_independent",
+      "rationale": "Each independent verifier (`verify_audit.py`, `verify_release.py`, `native_runtime.py` vs `sdk_runtime.py`) must compute canonical JSON and SHA-256 independently so a serialization bug in a shared module cannot mask hash-chain or SDK-vs-native discrepancies. Non-oracle helpers are consolidated in `quality/shared_helpers.py`.",
+      "review_by": "2027-06-30"
+    },
+    {
+      "cluster_id": "CLONE-002",
+      "pattern": "Strict duplicate-key-rejecting JSON loader (`unique_object`, `unique`)",
+      "locations": [
+        "adapters/servicebus/bridge.py",
+        "labs/p2-messaging/probe.py",
+        "labs/p3/audit-ddl/scripts/guest.py",
+        "labs/p3/edi-ha/sql-observer/diagnostic/guest/guest.py",
+        "quality/shared_helpers.py"
+      ],
+      "disposition": "intentional_independent",
+      "rationale": "VM guest scripts (`guest.py`) are embedded into cloud-init / diagnostic VM payloads as single self-contained files with zero local package imports. Host-side tooling uses `quality/shared_helpers.py:loads_strict_json`.",
+      "review_by": "2027-06-30"
+    },
+    {
+      "cluster_id": "CLONE-003",
+      "pattern": "Case-insensitive ARM resource ID comparison and schema requirement checks (`same_id`, `require`)",
+      "locations": [
+        "deployments/database-per-tenant/scripts/register-principals.py",
+        "deployments/database-per-tenant/scripts/snapshot-storage-controls.py",
+        "labs/p2-e2e/hooks/preprovision.py",
+        "labs/p2-public-control/scripts/gate.py",
+        "quality/shared_helpers.py"
+      ],
+      "disposition": "consolidated",
+      "rationale": "Consolidated canonical implementation in `quality/shared_helpers.py` (`same_arm_id`, `require_non_empty_str`, `utc_now`, `atomic_write_json`) for host-side scripts while preserving standalone execution of existing CI entrypoints.",
+      "review_by": "2027-06-30"
+    },
+    {
+      "cluster_id": "CLONE-004",
+      "pattern": "Bicep / ARM template shape assertion helpers (`rule`, `check-template-shape.py`)",
+      "locations": [
+        "labs/p3/audit-blob-integration/tests/check-template-shape.py",
+        "labs/p3/audit-worm-horizondb/tests/check-template-shape.py",
+        "labs/p3/ha-pitr/tests/check-template-shape.py"
+      ],
+      "disposition": "intentional_independent",
+      "rationale": "Each lab's `check-template-shape.py` is an isolated infrastructure security gate asserting lab-specific subnet, NSG, Private Link, and Managed Identity invariants without cross-lab coupling.",
+      "review_by": "2027-06-30"
+    },
+    {
+      "cluster_id": "CLONE-005",
+      "pattern": "UTC ISO-8601 timestamp helper (`utc_now`, `now`) and HTTP transport close (`close`)",
+      "locations": [
+        "labs/p3/audit/blob_notice_canary.py",
+        "labs/p3/audit/blob_notice_runtime.py",
+        "labs/p3/audit/blob_notice_transport.py",
+        "labs/p3/audit/export/ack_blob_transport.py",
+        "labs/p3/audit/export/delivery_acks.py",
+        "labs/p3/audit/export/scheduled_readback.py"
+      ],
+      "disposition": "deferred",
+      "rationale": "Shared helper `quality/shared_helpers.py:utc_now` is established; refactoring individual P3 audit export scripts is deferred until the next P3 packaged wheel update so existing frozen VM guest hashes remain stable.",
+      "review_by": "2027-03-31"
+    },
+    {
+      "cluster_id": "CLONE-006",
+      "pattern": "Lean 4 / Rust / PostgreSQL order and ledger transition models",
+      "locations": [
+        "src/domain.rs",
+        "src/ledger.rs",
+        "spec/lean/LocalOrder.lean",
+        "spec/lean/LocalLedger.lean",
+        "spec/tla/LocalEdi.tla"
+      ],
+      "disposition": "intentional_independent",
+      "rationale": "Formal specifications in Lean 4 and TLA+ serve as independent mathematical oracles cross-checked against Rust and PostgreSQL 17 traces (`lean_oracle_matches_rust_and_postgres`).",
+      "review_by": "2027-12-31"
+    }
+  ]
+}

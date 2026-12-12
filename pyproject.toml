@@ -1,0 +1,53 @@
+[project]
+name = "edi-framework-quality"
+version = "1.0.0"
+description = "Python verification, adapter, and quality-gate tooling configuration for edi-framework"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["adapters", "deployments", "labs", "exercises", "quality"]
+extend-exclude = [
+    "target",
+    ".git",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "W",   # pycodestyle warnings
+    "B",   # flake8-bugbear
+    "S",   # flake8-bandit security checks
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501", # line length handled by formatter/120 threshold
+    "S101", # assert allowed in verifiers and unittest suites
+    "S603", # subprocess calls with explicit argument vectors are audited via quality gates
+    "S607", # partial executable path in controlled lab harnesses
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/test_*.py" = ["S105", "S106", "S108", "B011"]
+"labs/**" = ["S105", "S106", "S108", "S310"]
+
+[tool.pyright]
+pythonVersion = "3.12"
+include = [
+    "adapters",
+    "deployments",
+    "labs",
+    "quality",
+]
+exclude = [
+    "**/__pycache__",
+    "target",
+]
+typeCheckingMode = "basic"
+reportMissingImports = "none"
+reportUnusedImport = "warning"
+reportUnusedVariable = "warning"

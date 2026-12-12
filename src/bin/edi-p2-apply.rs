@@ -1,6 +1,8 @@
 #[cfg(feature = "p3-edi-ha-diagnostics")]
 use edi_local::P3HaDiagnostics;
-use edi_local::{BlobRawStore, DeploymentProfile, HorizonDb, TenancyMode, Tenant, domain::valid_key};
+use edi_local::{
+    BlobRawStore, DeploymentProfile, HorizonDb, TenancyMode, Tenant, domain::valid_key,
+};
 use std::{env, path::Path, process::ExitCode, time::Duration};
 
 #[cfg(feature = "p3-edi-ha-diagnostics")]

@@ -1,0 +1,198 @@
+{
+  "schema_version": "1.0",
+  "repository": "rioriost/edi-framework",
+  "updated_at": "2026-04-20",
+  "invariants": [
+    {
+      "id": "INV-01",
+      "title": "Tenant Isolation",
+      "summary": "Authenticated tenant credentials, RLS policies, and cell/database bindings prevent cross-tenant reads, writes, ACKs, or citations.",
+      "formal_specs": [
+        "spec/lean/LocalLedger.lean",
+        "spec/tla/LocalEdi.tla"
+      ],
+      "rust_implementations": [
+        "src/tenancy.rs",
+        "src/p4_protocol.rs",
+        "src/p5_graph_ai.rs"
+      ],
+      "rust_tests": [
+        "tests/local_edi.rs",
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "db/migrations/_0001_edi_schema.sql",
+        "db/migrations/0001_local_edi.sql",
+        "db/migrations/0001_p2_edi.sql"
+      ]
+    },
+    {
+      "id": "INV-02",
+      "title": "Immutable Evidence Integrity",
+      "summary": "Exact raw wire bytes and SHA-256 digests are preserved prior to canonical parsing; conflicting bytes for an existing key are quarantined.",
+      "formal_specs": [
+        "spec/lean/LocalLedger.lean",
+        "spec/tla/LocalEdi.tla"
+      ],
+      "rust_implementations": [
+        "src/raw.rs",
+        "src/azure_blob.rs",
+        "src/p4_protocol.rs"
+      ],
+      "rust_tests": [
+        "tests/local_edi.rs",
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "db/migrations/_0001_edi_schema.sql",
+        "labs/p3/audit/capture/001_capture.sql"
+      ]
+    },
+    {
+      "id": "INV-03",
+      "title": "Atomic Idempotent Business Commit",
+      "summary": "Each (tenant, message_key) commits at most one canonical Order in exact minor integer units with atomic outbox intent.",
+      "formal_specs": [
+        "spec/lean/LocalOrder.lean",
+        "spec/lean/LocalLedger.lean",
+        "spec/tla/LocalEdi.tla"
+      ],
+      "rust_implementations": [
+        "src/domain.rs",
+        "src/p4_protocol.rs"
+      ],
+      "rust_tests": [
+        "tests/local_edi.rs",
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "db/migrations/_0001_edi_schema.sql",
+        "db/migrations/0001_local_edi.sql"
+      ]
+    },
+    {
+      "id": "INV-04",
+      "title": "Fail-Closed Uncertain Egress",
+      "summary": "Ambiguous or interrupted egress transitions to UNKNOWN, separates 4 ACK axes, and blocks automatic resend to non-idempotent partners.",
+      "formal_specs": [
+        "spec/lean/LocalLedger.lean",
+        "spec/tla/LocalEdi.tla",
+        "spec/tla/LocalEdiProgress.tla"
+      ],
+      "rust_implementations": [
+        "src/p4_protocol.rs",
+        "src/bin/edi-p2-dispatch.rs",
+        "src/bin/edi-p2-broker.rs"
+      ],
+      "rust_tests": [
+        "tests/local_edi.rs",
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "db/migrations/_0001_edi_schema.sql",
+        "labs/p3/audit/capture/002_delivery_ack_capture.sql"
+      ]
+    },
+    {
+      "id": "INV-05",
+      "title": "Fenced Recovery and Cell Migration",
+      "summary": "PITR restore and multi-cell tenant migration enforce dual write/egress fences, ledger delta digest verification, and epoch cutover.",
+      "formal_specs": [
+        "spec/lean/LocalLedger.lean",
+        "spec/tla/LocalEdi.tla"
+      ],
+      "rust_implementations": [
+        "src/pipeline.rs",
+        "exercises/p3-pitr/recovery.rs",
+        "src/p4_protocol.rs"
+      ],
+      "rust_tests": [
+        "tests/local_edi.rs",
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "exercises/p3-pitr/schema.sql",
+        "exercises/p3-pitr/fingerprint.sql"
+      ]
+    },
+    {
+      "id": "INV-06",
+      "title": "Authorized Multi-Tier Graph Boundary",
+      "summary": "Supply-chain graph traversals enforce explicit CrossCompanyGrant edge/field allowlists, hop ceilings, and immediate grant revocation.",
+      "formal_specs": [
+        "spec/lean/LocalLedger.lean"
+      ],
+      "rust_implementations": [
+        "src/p5_graph_ai.rs"
+      ],
+      "rust_tests": [
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "db/migrations/_0001_edi_schema.sql"
+      ]
+    },
+    {
+      "id": "INV-07",
+      "title": "Read-Only / Candidate-Only AI Boundary",
+      "summary": "AI enrichment is advisory and fail-open, pre-filters vector search by tenant, blocks unredacted secrets, and requires human approval with CAS.",
+      "formal_specs": [
+        "spec/lean/LocalOrder.lean"
+      ],
+      "rust_implementations": [
+        "src/p5_graph_ai.rs"
+      ],
+      "rust_tests": [
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "db/migrations/_0001_edi_schema.sql"
+      ]
+    },
+    {
+      "id": "INV-08",
+      "title": "Verifiable Release and Rollback Readiness",
+      "summary": "Production release requires P0/P1 verification evidence, signed provenance bundles, single-cell canary observation, and automatic rollback.",
+      "formal_specs": [
+        "spec/lean/LocalLedger.lean"
+      ],
+      "rust_implementations": [
+        "src/p6_readiness.rs"
+      ],
+      "rust_tests": [
+        "tests/p4_p5_acceptance.rs",
+        "tests/property_invariants.rs"
+      ],
+      "sql_and_verifiers": [
+        "labs/p3/release/expand-orders.sql"
+      ]
+    }
+  ],
+  "requirements": [
+    {"id": "R01", "priority": "P0", "invariants": ["INV-02", "INV-03"], "implementation": "src/p4_protocol.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R02", "priority": "P0", "invariants": ["INV-04"], "implementation": "src/p4_protocol.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R03", "priority": "P0", "invariants": ["INV-05"], "implementation": "src/p4_protocol.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R04", "priority": "P0", "invariants": ["INV-06"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R05", "priority": "P0", "invariants": ["INV-06"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R06", "priority": "P0", "invariants": ["INV-07"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R07", "priority": "P0", "invariants": ["INV-01", "INV-07"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R08", "priority": "P1", "invariants": ["INV-02", "INV-03"], "implementation": "src/p4_protocol.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R09", "priority": "P1", "invariants": ["INV-01", "INV-05"], "implementation": "src/p4_protocol.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R10", "priority": "P1", "invariants": ["INV-03"], "implementation": "src/p4_protocol.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R11", "priority": "P1", "invariants": ["INV-06"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R12", "priority": "P1", "invariants": ["INV-07"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R13", "priority": "P1", "invariants": ["INV-07"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R14", "priority": "P1", "invariants": ["INV-08"], "implementation": "src/p6_readiness.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R15", "priority": "P1", "invariants": ["INV-08"], "implementation": "src/p6_readiness.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R16", "priority": "P2", "invariants": ["INV-04"], "implementation": "src/p4_protocol.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R17", "priority": "P2", "invariants": ["INV-06"], "implementation": "src/p5_graph_ai.rs", "test": "tests/property_invariants.rs"},
+    {"id": "R18", "priority": "P2", "invariants": ["INV-07", "INV-08"], "implementation": "src/p6_readiness.rs", "test": "tests/property_invariants.rs"}
+  ]
+}

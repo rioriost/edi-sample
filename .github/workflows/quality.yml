@@ -1,0 +1,98 @@
+name: quality-gates
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Quality gate mode (pr or nightly)"
+        required: false
+        default: "pr"
+        type: choice
+        options:
+          - pr
+          - nightly
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-gates-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-static-and-property-gates:
+    name: Rust Static Analysis & Property Invariants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Ensure rustfmt and clippy components
+        run: |
+          set -euo pipefail
+          rustup component add rustfmt clippy
+
+      - name: Check Rust formatting and strict Clippy lints
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Run unit, acceptance, property, and mutation-guard tests
+        run: |
+          set -euo pipefail
+          cargo test --locked --all-features
+
+  python-and-anti-pattern-gates:
+    name: LLM Anti-Pattern, Clone Disposition & Traceability Gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Run custom LLM anti-pattern and traceability gates
+        run: |
+          set -euo pipefail
+          python3 quality/check_quality_gates.py --mode pr --no-write-manifest
+          python3 -m unittest -v quality/test_quality_gates.py
+
+  formal-lean-spec-gate:
+    name: Lean 4 Formal Specification Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install elan and verify Lean 4 specifications
+        run: |
+          set -euo pipefail
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          lean --version
+          lean spec/lean/LocalOrder.lean
+          lean spec/lean/LocalLedger.lean
+
+  nightly-deep-verification:
+    name: Nightly Deep Verification (Fuzz, Audit & Mutation)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'nightly')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Run full quality gate runner in nightly mode
+        run: |
+          set -euo pipefail
+          bash scripts/run-quality-gates.sh --nightly --no-write-manifest

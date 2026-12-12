@@ -39,11 +39,11 @@ use tokio::{
 use tokio_postgres_rustls::MakeRustlsConnect;
 use tracing::subscriber::{NoSubscriber, with_default};
 
+#[cfg(feature = "p3-edi-ha-diagnostics")]
+mod p3_edi_ha;
 #[cfg(feature = "p3-pitr-fixture")]
 #[path = "../exercises/p3-pitr/connection.rs"]
 pub(crate) mod p3_pitr;
-#[cfg(feature = "p3-edi-ha-diagnostics")]
-mod p3_edi_ha;
 #[cfg(feature = "p3-edi-ha-diagnostics")]
 pub use p3_edi_ha::P3HaDiagnostics;
 #[cfg(feature = "p3-sql-observer")]
